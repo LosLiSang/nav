@@ -1,4 +1,9 @@
 import { Hono } from 'hono'
+import { PayloadTooLargeError, readBoundedText } from './safe-metadata-fetch'
+
+const MEMOS_PAGE_LIMIT = 2000
+const MAX_MEMO_BODY_BYTES = 24000
+const MAX_CLIPBOARD_BODY_BYTES = 1024 * 1024
 
 type Bindings = { DB: D1Database }
 type Variables = { workbenchUserId: string }
@@ -34,43 +39,52 @@ routes.get('/api/memos', async c => {
   const since = Number(c.req.query('since') || 0)
   if (!Number.isSafeInteger(since) || since < 0) return c.json({ error: 'invalid_since' }, 400)
   const { results } = await c.env.DB.prepare(
-    'SELECT * FROM user_memos WHERE user_id = ? AND updated_at > ? ORDER BY updated_at, id',
-  ).bind(c.get('workbenchUserId'), since).all<MemoRow>()
+    'SELECT * FROM user_memos WHERE user_id = ? AND updated_at > ? ORDER BY updated_at, id LIMIT ?',
+  ).bind(c.get('workbenchUserId'), since, MEMOS_PAGE_LIMIT).all<MemoRow>()
   return c.json({ ok: true, memos: results.map(publicMemo), cursor: results.at(-1)?.updated_at ?? since })
 })
 
 routes.on(['PUT', 'DELETE'], '/api/memos/:id', async c => {
   const uid = c.get('workbenchUserId')
   const id = c.req.param('id')
-  const raw = await c.req.text()
-  if (raw.length > 24000) return c.json({ error: 'payload_too_large' }, 413)
-  let body: { text?: unknown; done?: unknown; createdAt?: unknown; expectedUpdatedAt?: unknown }
+  let raw: string
+  try { raw = await readBoundedText(c.req.raw, MAX_MEMO_BODY_BYTES) }
+  catch (error) {
+    return c.json({ error: error instanceof PayloadTooLargeError ? 'payload_too_large' : 'invalid_json' },
+      error instanceof PayloadTooLargeError ? 413 : 400)
+  }
+  let body: { text?: unknown; done?: unknown; createdAt?: unknown; expectedUpdatedAt?: unknown; force?: unknown }
   try { body = JSON.parse(raw) } catch { return c.json({ error: 'invalid_json' }, 400) }
+  const deleting = c.req.method === 'DELETE'
+  const force = !deleting && body.force === true
   const expected = body.expectedUpdatedAt
-  if (!id || id.length > 200 || typeof expected !== 'number' || !Number.isSafeInteger(expected) || expected < 0) {
+  const validExpected = typeof expected === 'number' && Number.isSafeInteger(expected) && expected >= 0
+  if (!id || id.length > 200 || (!force && !validExpected) || (force && expected !== undefined && !validExpected)) {
     return c.json({ error: 'invalid_memo' }, 400)
   }
-  const deleting = c.req.method === 'DELETE'
   if (!deleting && (typeof body.text !== 'string' || !body.text.trim() || body.text.length > 20000 || typeof body.done !== 'boolean')) {
     return c.json({ error: 'invalid_memo' }, 400)
   }
   const existing = await c.env.DB.prepare('SELECT * FROM user_memos WHERE user_id = ? AND id = ?')
     .bind(uid, id).first<MemoRow>()
-  if ((!existing && expected !== 0) || (existing && (existing.updated_at !== expected || (!deleting && existing.deleted_at)))) {
+  if (!force && ((!existing && expected !== 0) || (existing && (existing.updated_at !== expected || (!deleting && existing.deleted_at))))) {
     return c.json({ error: 'workbench_conflict', memo: existing ? publicMemo(existing) : null }, 409)
   }
   const now = Date.now()
   const text = deleting ? existing?.text ?? '' : (body.text as string).trim()
   const done = deleting ? existing?.done ?? 0 : body.done ? 1 : 0
   const createdAt = existing?.created_at ?? (typeof body.createdAt === 'number' && Number.isSafeInteger(body.createdAt) ? body.createdAt : now)
-  // CAS 在 SQL 内再次检查，避免读后写竞争；按账号递增，since 不漏掉同毫秒写入。
+  // CAS 在 SQL 内再次检查，避免读后写竞争；force: true 允许保留本机时复活已删便签；按账号递增，since 不漏掉同毫秒写入。
   const row = await c.env.DB.prepare(`
     INSERT INTO user_memos (user_id, id, text, done, created_at, updated_at, deleted_at)
     VALUES (?, ?, ?, ?, ?, MAX(?, COALESCE((SELECT MAX(updated_at) FROM user_memos WHERE user_id = ?), 0) + 1), ?)
     ON CONFLICT(user_id, id) DO UPDATE SET text=excluded.text, done=excluded.done,
       updated_at=excluded.updated_at, deleted_at=excluded.deleted_at
-    WHERE user_memos.updated_at = ? AND (? = 1 OR user_memos.deleted_at IS NULL)
-    RETURNING *`).bind(uid, id, text, done, createdAt, now, uid, deleting ? now : null, expected, deleting ? 1 : 0).first<MemoRow>()
+    WHERE ? = 1 OR (user_memos.updated_at = ? AND (? = 1 OR user_memos.deleted_at IS NULL))
+    RETURNING *`).bind(
+      uid, id, text, done, createdAt, now, uid, deleting ? now : null,
+      force ? 1 : 0, validExpected ? (expected as number) : 0, deleting ? 1 : 0,
+    ).first<MemoRow>()
   if (!row) return c.json({ error: 'workbench_conflict' }, 409)
   return c.json({ ok: true, memo: publicMemo(row) })
 })
@@ -82,8 +96,12 @@ routes.get('/api/clipboard', async c => {
 })
 
 routes.put('/api/clipboard', async c => {
-  const raw = await c.req.text()
-  if (raw.length > 1024 * 1024) return c.json({ error: 'payload_too_large' }, 413)
+  let raw: string
+  try { raw = await readBoundedText(c.req.raw, MAX_CLIPBOARD_BODY_BYTES) }
+  catch (error) {
+    return c.json({ error: error instanceof PayloadTooLargeError ? 'payload_too_large' : 'invalid_json' },
+      error instanceof PayloadTooLargeError ? 413 : 400)
+  }
   let body: { content?: unknown; expectedUpdatedAt?: unknown }
   try { body = JSON.parse(raw) } catch { return c.json({ error: 'invalid_json' }, 400) }
   const expected = body.expectedUpdatedAt

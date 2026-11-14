@@ -15,19 +15,31 @@ import { Hono, type Context, type MiddlewareHandler } from 'hono'
 import { cors } from 'hono/cors'
 import { randomToken, safeEqual, sha256Hex } from './crypto'
 import { MetadataCache, metadataResponse, CACHE_LIMITS, type MetadataKind } from './metadata-cache'
-import { publicTransport, readBounded, TargetError, type MetadataTransport } from './safe-metadata-fetch'
+import {
+  PayloadTooLargeError,
+  publicTransport,
+  readBounded,
+  readBoundedText,
+  TargetError,
+  type MetadataTransport,
+} from './safe-metadata-fetch'
 import { MetadataManagement, ManagementError } from './metadata-management'
 import { workbenchRoutes, migrateLegacy } from './workbench'
 import {
   LOGIN_CODE_TTL_MS,
+  OAUTH_CODE_PREFIX,
   OAUTH_STATE_TTL_MS,
   SESSION_TTL_MS,
   accountOnLogin,
   canSync,
   checkUserUpdate,
+  decodeOAuthState,
+  encodeOAuthState,
   finiteNumber,
   isActiveAdmin,
+  isAllowedOrigin,
   isExpired,
+  isValidClientNonce,
   normalizeReturnTo,
   parseList,
   planWrite,
@@ -69,6 +81,10 @@ type Ctx = Context<App>
 
 const LEGACY_DOC_ID = 'default'
 const MAX_BODY_BYTES = 4 * 1024 * 1024
+const MAX_AUTH_BODY_BYTES = 16 * 1024
+const MAX_ADMIN_BODY_BYTES = 16 * 1024
+const OAUTH_START_RATE_LIMIT = 20
+const OAUTH_FETCH_TIMEOUT_MS = 10_000
 const GITHUB_UA = 'nav-worker'
 
 export function createApp(transport: MetadataTransport = publicTransport) {
@@ -91,7 +107,7 @@ app.use('*', async (c, next) => {
   const list = allowedOrigins(c.env)
   const wildcard = parseList(c.env.ALLOWED_ORIGIN).includes('*')
   return cors({
-    origin: (origin) => (wildcard ? origin || '*' : list.includes(origin) ? origin : null),
+    origin: (origin) => (wildcard ? origin || '*' : isAllowedOrigin(origin, list) ? origin : null),
     allowMethods: ['GET', 'PUT', 'POST', 'PATCH', 'DELETE', 'OPTIONS'],
     allowHeaders: ['Authorization', 'Content-Type'],
     maxAge: 86400,
@@ -105,6 +121,34 @@ app.use('/api/*', async (c, next) => {
 
 const fail = (c: Ctx, status: 400 | 401 | 403 | 404 | 409 | 413 | 500 | 502, error: string, extra = {}) =>
   c.json({ ok: false, error, ...extra }, status)
+
+async function readJsonBody(
+  c: Ctx,
+  maxBytes: number,
+  allowEmpty = false,
+): Promise<{ ok: true; data: Record<string, unknown> } | { ok: false; response: Response }> {
+  let raw: string
+  try {
+    raw = await readBoundedText(c.req.raw, maxBytes)
+  } catch (error) {
+    if (error instanceof PayloadTooLargeError) {
+      return { ok: false, response: fail(c, 413, 'payload_too_large') }
+    }
+    return { ok: false, response: fail(c, 400, 'invalid_json') }
+  }
+  if (!raw.trim()) {
+    return allowEmpty ? { ok: true, data: {} } : { ok: false, response: fail(c, 400, 'invalid_json') }
+  }
+  try {
+    const parsed: unknown = JSON.parse(raw)
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+      return { ok: false, response: fail(c, 400, 'invalid_json') }
+    }
+    return { ok: true, data: parsed as Record<string, unknown> }
+  } catch {
+    return { ok: false, response: fail(c, 400, 'invalid_json') }
+  }
+}
 
 // ---------------------------------------------------------------------------
 // 公开接口
@@ -175,11 +219,26 @@ app.get('/auth/github/start', async (c) => {
   const returnTo = normalizeReturnTo(c.req.query('return_to') || '', allowedOrigins(c.env))
   if (!returnTo) return c.text('return_to 不在允许的前端地址列表中', 400)
 
+  const rawNonce = c.req.query('client_nonce')
+  if (rawNonce !== undefined && rawNonce !== '' && !isValidClientNonce(rawNonce)) {
+    return c.text('client_nonce 格式无效', 400)
+  }
+
+  const ipHash = await sha256Hex(c.req.header('CF-Connecting-IP') || 'anonymous')
+  try {
+    if (!await new MetadataCache(c.env.DB, transport).quota(`oauth_start:${ipHash}`, 1, OAUTH_START_RATE_LIMIT, 60000)) {
+      return c.text('登录请求过于频繁，请稍后再试', 429)
+    }
+  } catch (error) {
+    if (!(error instanceof Error && /no such table/i.test(error.message))) throw error
+  }
+
   const now = Date.now()
   const state = randomToken()
+  const storedReturnTo = rawNonce ? encodeOAuthState(returnTo, await sha256Hex(rawNonce)) : returnTo
   await purgeExpired(c.env.DB, now)
   await c.env.DB.prepare('INSERT INTO oauth_states (state_hash, return_to, expires_at) VALUES (?, ?, ?)')
-    .bind(await sha256Hex(state), returnTo, now + OAUTH_STATE_TTL_MS)
+    .bind(await sha256Hex(state), storedReturnTo, now + OAUTH_STATE_TTL_MS)
     .run()
 
   const authorize = new URL('https://github.com/login/oauth/authorize')
@@ -202,6 +261,7 @@ async function fetchGithubUser(c: Ctx, code: string): Promise<GithubUser | null>
       code,
       redirect_uri: callbackUrl(c),
     }),
+    signal: AbortSignal.timeout(OAUTH_FETCH_TIMEOUT_MS),
   })
   const tokenBody = (await tokenRes.json().catch(() => ({}))) as { access_token?: string }
   if (!tokenRes.ok || !tokenBody.access_token) return null
@@ -212,6 +272,7 @@ async function fetchGithubUser(c: Ctx, code: string): Promise<GithubUser | null>
       Accept: 'application/vnd.github+json',
       'User-Agent': GITHUB_UA,
     },
+    signal: AbortSignal.timeout(OAUTH_FETCH_TIMEOUT_MS),
   })
   if (!userRes.ok) return null
   const user = (await userRes.json()) as Partial<GithubUser>
@@ -262,7 +323,8 @@ app.get('/auth/github/callback', async (c) => {
   const now = Date.now()
   if (!row || isExpired(row.expires_at, now)) return c.text('登录请求已过期，请回到导航页重新登录', 400)
 
-  const back = (params: Record<string, string>) => c.redirect(withFragment(row.return_to, params), 302)
+  const { returnTo, nonceHash } = decodeOAuthState(row.return_to)
+  const back = (params: Record<string, string>) => c.redirect(withFragment(returnTo, params), 302)
   if (!code) return back({ login_error: c.req.query('error') || 'denied' })
 
   const gh = await fetchGithubUser(c, code).catch(() => null)
@@ -270,9 +332,18 @@ app.get('/auth/github/callback', async (c) => {
 
   const user = await upsertUser(c.env, gh, now)
   if (user.status === 'disabled') return back({ login_error: 'account_disabled' })
-  const loginCode = randomToken()
+  let loginCode: string
+  let codeHash: string
+  if (nonceHash) {
+    loginCode = `${OAUTH_CODE_PREFIX}${randomToken()}`
+    codeHash = await sha256Hex(`${loginCode}:${nonceHash}`)
+  } else {
+    loginCode = randomToken()
+    while (loginCode.startsWith(OAUTH_CODE_PREFIX)) loginCode = randomToken()
+    codeHash = await sha256Hex(loginCode)
+  }
   await c.env.DB.prepare('INSERT INTO login_codes (code_hash, user_id, expires_at) VALUES (?, ?, ?)')
-    .bind(await sha256Hex(loginCode), user.id, now + LOGIN_CODE_TTL_MS)
+    .bind(codeHash, user.id, now + LOGIN_CODE_TTL_MS)
     .run()
   // 放在 fragment：不进服务端日志，也不会随 Referer 泄露
   return back({ login_code: loginCode })
@@ -292,12 +363,22 @@ function publicUser(user: UserRow) {
 }
 
 app.post('/auth/exchange', async (c) => {
-  const body = (await c.req.json().catch(() => ({}))) as { code?: unknown }
+  const parsed = await readJsonBody(c, MAX_AUTH_BODY_BYTES, true)
+  if (!parsed.ok) return parsed.response
+  const body = parsed.data as { code?: unknown; clientNonce?: unknown }
   if (typeof body.code !== 'string' || !body.code) return fail(c, 400, 'missing_code')
 
   const now = Date.now()
+  let codeHash: string
+  if (body.code.startsWith(OAUTH_CODE_PREFIX)) {
+    const clientNonce = typeof body.clientNonce === 'string' ? body.clientNonce : ''
+    const nonceHash = await sha256Hex(clientNonce)
+    codeHash = await sha256Hex(`${body.code}:${nonceHash}`)
+  } else {
+    codeHash = await sha256Hex(body.code)
+  }
   const row = await c.env.DB.prepare('DELETE FROM login_codes WHERE code_hash = ? RETURNING user_id, expires_at')
-    .bind(await sha256Hex(body.code))
+    .bind(codeHash)
     .first<{ user_id: string; expires_at: number }>()
   if (!row || isExpired(row.expires_at, now)) return fail(c, 401, 'invalid_code')
 
@@ -443,23 +524,18 @@ app.put('/api/data', authenticate({ legacy: true }), requireActive, async (c) =>
     return fail(c, 403, 'legacy_read_only', { hint: '旧同步密钥已改为只读，请使用 GitHub 登录' })
   }
   const user = currentUser(c)
-  const raw = await c.req.text()
-  if (raw.length > MAX_BODY_BYTES) return fail(c, 413, 'payload_too_large')
+  const parsed = await readJsonBody(c, MAX_BODY_BYTES)
+  if (!parsed.ok) return parsed.response
+  const payload = parsed.data as { doc?: unknown; updatedAt?: unknown; expectedUpdatedAt?: unknown; force?: unknown }
+  if (!payload.doc || typeof payload.doc !== 'object' || Array.isArray(payload.doc)) return fail(c, 400, 'missing_doc')
 
-  let payload: { doc?: unknown; updatedAt?: unknown; expectedUpdatedAt?: unknown; force?: unknown }
-  try {
-    payload = JSON.parse(raw)
-  } catch {
-    return fail(c, 400, 'invalid_json')
-  }
-  if (!payload.doc || typeof payload.doc !== 'object') return fail(c, 400, 'missing_doc')
-
+  const force = payload.force === true
   const current = await readDoc(c)
   const plan = planWrite({
     currentUpdatedAt: current?.updated_at ?? null,
     expected: finiteNumber(payload.expectedUpdatedAt),
     incoming: finiteNumber(payload.updatedAt),
-    force: payload.force === true,
+    force,
     now: Date.now(),
   })
   if (plan.conflict) {
@@ -470,19 +546,50 @@ app.put('/api/data', authenticate({ legacy: true }), requireActive, async (c) =>
   const doc = { ...payload.doc } as Record<string, unknown>
   if ('memos' in doc) return fail(c, 400, 'upgrade_required', { hint: '便签已改为独立接口，请刷新客户端' })
   await migrateLegacy(c.env.DB, user.id)
-  const saved = await c.env.DB.prepare(
-    `INSERT INTO user_docs (user_id, doc, updated_at, rev, updated_by)
-     VALUES (?, ?, ?, 1, ?)
-     ON CONFLICT(user_id) DO UPDATE SET
-       doc = excluded.doc,
-       updated_at = excluded.updated_at,
-       rev = user_docs.rev + 1,
-       updated_by = excluded.updated_by
-     RETURNING updated_at, rev`,
-  )
-    .bind(user.id, JSON.stringify(doc), plan.nextUpdatedAt, (c.req.header('User-Agent') || '').slice(0, 300))
-    .first<{ updated_at: number; rev: number }>()
-  return c.json({ ok: true, updatedAt: saved?.updated_at ?? plan.nextUpdatedAt, rev: saved?.rev ?? 1 })
+  const docJson = JSON.stringify(doc)
+  const updatedBy = (c.req.header('User-Agent') || '').slice(0, 300)
+  let saved: { updated_at: number; rev: number } | null = null
+  if (force) {
+    saved = await c.env.DB.prepare(
+      `INSERT INTO user_docs (user_id, doc, updated_at, rev, updated_by)
+       VALUES (?, ?, ?, 1, ?)
+       ON CONFLICT(user_id) DO UPDATE SET
+         doc = excluded.doc,
+         updated_at = MAX(excluded.updated_at, user_docs.updated_at + 1),
+         rev = user_docs.rev + 1,
+         updated_by = excluded.updated_by
+       RETURNING updated_at, rev`,
+    )
+      .bind(user.id, docJson, plan.nextUpdatedAt, updatedBy)
+      .first<{ updated_at: number; rev: number }>()
+  } else if (!current) {
+    saved = await c.env.DB.prepare(
+      `INSERT INTO user_docs (user_id, doc, updated_at, rev, updated_by)
+       VALUES (?, ?, ?, 1, ?)
+       ON CONFLICT(user_id) DO NOTHING
+       RETURNING updated_at, rev`,
+    )
+      .bind(user.id, docJson, plan.nextUpdatedAt, updatedBy)
+      .first<{ updated_at: number; rev: number }>()
+  } else {
+    saved = await c.env.DB.prepare(
+      `UPDATE user_docs
+          SET doc = ?, updated_at = ?, rev = rev + 1, updated_by = ?
+        WHERE user_id = ? AND updated_at = ?
+       RETURNING updated_at, rev`,
+    )
+      .bind(docJson, plan.nextUpdatedAt, updatedBy, user.id, current.updated_at)
+      .first<{ updated_at: number; rev: number }>()
+  }
+  if (!saved) {
+    const latest = await readDoc(c)
+    return fail(c, 409, 'conflict', {
+      doc: parseDoc(latest),
+      updatedAt: latest?.updated_at ?? 0,
+      rev: latest?.rev ?? 0,
+    })
+  }
+  return c.json({ ok: true, updatedAt: saved.updated_at, rev: saved.rev })
 })
 
 for (const path of ['/api/memos*', '/api/clipboard']) {
@@ -538,28 +645,35 @@ app.get('/api/admin/users', async (c) => {
 })
 
 app.patch('/api/admin/users/:id', async (c) => {
+  const parsed = await readJsonBody(c, MAX_ADMIN_BODY_BYTES, true)
+  if (!parsed.ok) return parsed.response
   const target = await c.env.DB.prepare('SELECT * FROM users WHERE id = ?').bind(c.req.param('id')).first<UserRow>()
   if (!target) return fail(c, 404, 'user_not_found')
-  const patch = (await c.req.json().catch(() => ({}))) as { role?: unknown; status?: unknown }
+  const patch = parsed.data as { role?: unknown; status?: unknown }
   const count = await c.env.DB.prepare(
     "SELECT COUNT(*) AS n FROM users WHERE role = 'admin' AND status = 'active'",
   ).first<{ n: number }>()
   const result = checkUserUpdate(target, patch, count?.n ?? 0)
   if (!result.ok) return fail(c, result.error === 'last_admin' ? 409 : 400, result.error)
 
-  const stmts = [
-    c.env.DB.prepare('UPDATE users SET role = ?, status = ? WHERE id = ?').bind(
-      result.next.role,
-      result.next.status,
-      target.id,
-    ),
-  ]
+  const updated = await c.env.DB.prepare(
+    `UPDATE users
+        SET role = ?, status = ?
+      WHERE id = ?
+        AND (
+          (? = 'admin' AND ? = 'active')
+          OR (SELECT COUNT(*) FROM users WHERE role = 'admin' AND status = 'active' AND id != ?) >= 1
+        )
+     RETURNING *`,
+  )
+    .bind(result.next.role, result.next.status, target.id, result.next.role, result.next.status, target.id)
+    .first<UserRow>()
+  if (!updated) return fail(c, 409, 'last_admin')
   // 禁用即踢下线
-  if (result.next.status === 'disabled') {
-    stmts.push(c.env.DB.prepare('DELETE FROM sessions WHERE user_id = ?').bind(target.id))
+  if (updated.status === 'disabled') {
+    await c.env.DB.prepare('DELETE FROM sessions WHERE user_id = ?').bind(target.id).run()
   }
-  await c.env.DB.batch(stmts)
-  return c.json({ ok: true, user: publicUser({ ...target, ...result.next }) })
+  return c.json({ ok: true, user: publicUser(updated) })
 })
 
 /**
@@ -568,7 +682,9 @@ app.patch('/api/admin/users/:id', async (c) => {
  */
 app.post('/api/admin/claim-legacy', async (c) => {
   const user = currentUser(c)
-  const body = (await c.req.json().catch(() => ({}))) as { replace?: unknown }
+  const parsed = await readJsonBody(c, MAX_ADMIN_BODY_BYTES, true)
+  if (!parsed.ok) return parsed.response
+  const body = parsed.data as { replace?: unknown }
   const [legacy, claimed, mine] = await Promise.all([
     c.env.DB.prepare('SELECT doc, updated_at, rev FROM nav_docs WHERE id = ?').bind(LEGACY_DOC_ID).first<DocRow>(),
     c.env.DB.prepare('SELECT user_id FROM legacy_claims WHERE id = ?').bind(LEGACY_DOC_ID).first(),

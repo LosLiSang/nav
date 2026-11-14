@@ -18,6 +18,24 @@ export const DAY_MS = 24 * 3600 * 1000
 export const SESSION_TTL_MS = 30 * DAY_MS
 export const OAUTH_STATE_TTL_MS = 10 * 60 * 1000
 export const LOGIN_CODE_TTL_MS = 60 * 1000
+export const OAUTH_CODE_PREFIX = 'nb1_'
+const CLIENT_NONCE_RE = /^[A-Za-z0-9_-]{16,128}$/
+
+export function isValidClientNonce(value: unknown): value is string {
+  return typeof value === 'string' && CLIENT_NONCE_RE.test(value)
+}
+
+export function encodeOAuthState(returnTo: string, nonceHash?: string | null): string {
+  return nonceHash ? `${returnTo}\n${nonceHash}` : returnTo
+}
+
+export function decodeOAuthState(stored: string): { returnTo: string; nonceHash: string | null } {
+  const newline = stored.indexOf('\n')
+  if (newline === -1) return { returnTo: stored, nonceHash: null }
+  const returnTo = stored.slice(0, newline)
+  const nonceHash = stored.slice(newline + 1)
+  return { returnTo, nonceHash: nonceHash || null }
+}
 
 /** 解析逗号/空白分隔的配置列表，去空、去重 */
 export function parseList(value: string | undefined | null): string[] {
@@ -154,7 +172,7 @@ export function planWrite(input: {
 }): WritePlan {
   const { currentUpdatedAt, expected, force, now } = input
   const incoming = input.incoming ?? now
-  if (currentUpdatedAt !== null && !force && expected !== null && expected !== currentUpdatedAt) {
+  if (currentUpdatedAt !== null && !force && expected !== currentUpdatedAt) {
     return { conflict: true }
   }
   const nextUpdatedAt =
