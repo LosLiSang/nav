@@ -521,7 +521,7 @@ export function SubCategorySection({
       className={`flex-1 min-w-0 w-full flex flex-col overflow-hidden nav-glass text-neutral-800 dark:text-neutral-100 ${cardRadius}`}
     >
       {/* Top Section Tabs Header Bar */}
-      <div className="flex items-center justify-between gap-2 border-b border-neutral-100 dark:border-neutral-800 px-3 sm:px-4 py-2">
+      <div className="flex items-center justify-between gap-2 border-b border-black/[0.06] dark:border-white/[0.08] px-3 sm:px-4 py-2">
         <div ref={sectionRowRef} className="flex min-w-0 flex-1 items-center gap-1.5 overflow-x-auto whitespace-nowrap no-scrollbar">
           <SortableContext
             items={subSections.map((sec) => `section:${sec.id}`)}
@@ -615,7 +615,7 @@ export function SubCategorySection({
       {/* Content Area: Left Vertical Sidebar (Desktop) / Top Horizontal Strip (Mobile) + Right Bookmarks */}
       <div className="flex flex-col sm:flex-row min-h-[220px] sm:min-h-[300px]">
         {/* Left Subcategory Vertical Sidebar */}
-        <div ref={subCatRowRef} className="w-full sm:w-[76px] flex-shrink-0 border-b sm:border-b-0 sm:border-r border-neutral-100 dark:border-neutral-800 p-2 flex flex-row sm:flex-col gap-1.5 overflow-x-auto no-scrollbar bg-neutral-50/40 dark:bg-black/10">
+        <div ref={subCatRowRef} className="w-full sm:w-[76px] flex-shrink-0 border-b sm:border-b-0 sm:border-r border-black/[0.06] dark:border-white/[0.08] p-2 flex flex-row sm:flex-col gap-1.5 overflow-x-auto no-scrollbar bg-neutral-50/40 dark:bg-black/10">
           <SortableContext
             items={currentSubCategories.map((sc) => `subcat:${sc.id}`)}
             strategy={isMobile ? horizontalListSortingStrategy : verticalListSortingStrategy}

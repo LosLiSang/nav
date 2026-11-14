@@ -397,7 +397,7 @@ export function MainCategoryCard({
       className={`relative ${showLayoutMenu || showHelpMenu ? 'z-30' : 'z-10'} nav-glass p-3 sm:p-4 transition-all text-neutral-800 dark:text-neutral-100 ${cardRadius}`}
     >
       {/* Category header tabs: strictly SINGLE LINE, no wrap */}
-      <div className="flex items-center justify-between gap-2 border-b border-neutral-100 dark:border-neutral-800 pb-2.5">
+      <div className="flex items-center justify-between gap-2 border-b border-black/[0.06] dark:border-white/[0.08] pb-2.5">
         {/* Left category pills: horizontal scroll without scrollbar */}
         <div ref={categoryRowRef} className="flex items-center gap-1 min-w-0 flex-1 overflow-x-auto whitespace-nowrap no-scrollbar">
           {/* ⭐ Star Tab (Favorite/Bookmark Tab) */}

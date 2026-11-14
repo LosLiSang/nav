@@ -198,67 +198,34 @@ export function WidgetToolsCard({
         className={`flex flex-col overflow-hidden nav-glass text-neutral-800 dark:text-neutral-100 ${cardRadius}`}
       >
         {/* Tabs header */}
-        <div className="flex items-center gap-1 border-b border-neutral-100 dark:border-neutral-800 px-3 py-2 overflow-x-auto whitespace-nowrap no-scrollbar">
-          <button
-            type="button"
-            onClick={() => onSelectWidgetTab('calendar')}
-            style={{
-              backgroundColor: (settings.activeWidgetTab === 'calendar' || settings.activeWidgetTab === 'memo') ? ACCENT_SOFT_BG : undefined,
-              color: (settings.activeWidgetTab === 'calendar' || settings.activeWidgetTab === 'memo') ? ACCENT_COLOR : undefined,
-            }}
-            className={`rounded-full px-2.5 py-1 text-xs font-medium transition ${
-              settings.activeWidgetTab === 'calendar' || settings.activeWidgetTab === 'memo'
-                ? 'font-semibold'
-                : 'text-neutral-700 dark:text-neutral-300 hover:text-neutral-900 dark:hover:text-white'
-            }`}
-          >
-            日历
-          </button>
-          <button
-            type="button"
-            onClick={() => onSelectWidgetTab('totp')}
-            style={{
-              backgroundColor: settings.activeWidgetTab === 'totp' ? ACCENT_SOFT_BG : undefined,
-              color: settings.activeWidgetTab === 'totp' ? ACCENT_COLOR : undefined,
-            }}
-            className={`rounded-full px-2.5 py-1 text-xs font-medium transition ${
-              settings.activeWidgetTab === 'totp'
-                ? 'font-semibold'
-                : 'text-neutral-700 dark:text-neutral-300 hover:text-neutral-900 dark:hover:text-white'
-            }`}
-          >
-            2FA
-          </button>
-          <button
-            type="button"
-            onClick={() => onSelectWidgetTab('qrcode')}
-            style={{
-              backgroundColor: settings.activeWidgetTab === 'qrcode' ? ACCENT_SOFT_BG : undefined,
-              color: settings.activeWidgetTab === 'qrcode' ? ACCENT_COLOR : undefined,
-            }}
-            className={`rounded-full px-2.5 py-1 text-xs font-medium transition ${
-              settings.activeWidgetTab === 'qrcode'
-                ? 'font-semibold'
-                : 'text-neutral-700 dark:text-neutral-300 hover:text-neutral-900 dark:hover:text-white'
-            }`}
-          >
-            二维码
-          </button>
-          <button
-            type="button"
-            onClick={() => onSelectWidgetTab('tools')}
-            style={{
-              backgroundColor: settings.activeWidgetTab === 'tools' ? ACCENT_SOFT_BG : undefined,
-              color: settings.activeWidgetTab === 'tools' ? ACCENT_COLOR : undefined,
-            }}
-            className={`rounded-full px-2.5 py-1 text-xs font-medium transition ${
-              settings.activeWidgetTab === 'tools'
-                ? 'font-semibold'
-                : 'text-neutral-700 dark:text-neutral-300 hover:text-neutral-900 dark:hover:text-white'
-            }`}
-          >
-            开发工具
-          </button>
+        <div className="flex items-center justify-between gap-2 border-b border-black/[0.06] dark:border-white/[0.08] px-3 sm:px-3.5 py-2">
+          <div className="flex min-w-0 flex-1 items-center gap-1.5 overflow-x-auto whitespace-nowrap no-scrollbar">
+            {(
+              [
+                { id: 'calendar', label: '日历', active: settings.activeWidgetTab === 'calendar' || settings.activeWidgetTab === 'memo' },
+                { id: 'totp', label: '2FA', active: settings.activeWidgetTab === 'totp' },
+                { id: 'qrcode', label: '二维码', active: settings.activeWidgetTab === 'qrcode' },
+                { id: 'tools', label: '开发工具', active: settings.activeWidgetTab === 'tools' },
+              ] as const
+            ).map((tab) => (
+              <button
+                key={tab.id}
+                type="button"
+                data-active={tab.active}
+                onClick={() => onSelectWidgetTab(tab.id)}
+                style={{
+                  backgroundColor: tab.active ? ACCENT_COLOR : undefined,
+                }}
+                className={`shrink-0 rounded-full px-3 py-1 text-xs font-medium select-none cursor-pointer transition-colors duration-150 ${
+                  tab.active
+                    ? 'text-on-accent shadow-sm'
+                    : 'text-neutral-600 dark:text-neutral-300 hover:bg-black/[0.04] dark:hover:bg-white/[0.08] hover:text-neutral-900 dark:hover:text-white'
+                }`}
+              >
+                {tab.label}
+              </button>
+            ))}
+          </div>
         </div>
 
         {/* Tab 2: Calendar */}
@@ -305,7 +272,7 @@ export function WidgetToolsCard({
               </div>
             </div>
 
-            <div className="grid grid-cols-7 gap-0.5 text-center font-medium text-neutral-500 dark:text-neutral-400 py-0.5 text-[11px] border-y border-neutral-100 dark:border-neutral-800">
+            <div className="grid grid-cols-7 gap-0.5 text-center font-medium text-neutral-500 dark:text-neutral-400 py-0.5 text-[11px] border-y border-black/[0.06] dark:border-white/[0.08]">
               <span>一</span>
               <span>二</span>
               <span>三</span>
@@ -373,7 +340,7 @@ export function WidgetToolsCard({
             </div>
 
             {/* Bottom info strip for selected date */}
-            <div className="mt-1.5 flex items-center justify-between border-t border-neutral-100 dark:border-neutral-800/80 pt-1.5 px-0.5 text-[10.5px] text-neutral-500 dark:text-neutral-400">
+            <div className="mt-1.5 flex items-center justify-between border-t border-black/[0.06] dark:border-white/[0.08] pt-1.5 px-0.5 text-[10.5px] text-neutral-500 dark:text-neutral-400">
               <div className="flex items-center gap-1.5 truncate">
                 <span className="font-semibold text-neutral-800 dark:text-neutral-200">
                   {selectedDayInfo.month}月{selectedDayInfo.day}日
@@ -562,7 +529,7 @@ export function WidgetToolsCard({
         {/* Tab 5: Dev Tools */}
         {settings.activeWidgetTab === 'tools' && (
           <div className="flex flex-col p-3.5 text-xs">
-            <div className="flex items-center gap-1 border-b border-neutral-100 dark:border-neutral-800 pb-2 overflow-x-auto whitespace-nowrap no-scrollbar">
+            <div className="flex items-center gap-1 border-b border-black/[0.06] dark:border-white/[0.08] pb-2 overflow-x-auto whitespace-nowrap no-scrollbar">
               {(['base64', 'url', 'timestamp', 'uuid'] as const).map((tab) => (
                 <button
                   key={tab}

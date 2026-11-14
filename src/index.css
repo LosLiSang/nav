@@ -166,7 +166,7 @@ html[data-radius='md'] .nav-dialog {
   border: 1px solid rgb(255 255 255 / 0.55);
   box-shadow:
     0 0 0 0.5px rgb(0 0 0 / 0.06),
-    0 12px 32px -14px rgb(0 0 0 / 0.22);
+    0 6px 16px -10px rgb(0 0 0 / 0.18);
 }
 
 .dark .nav-glass {
@@ -174,7 +174,7 @@ html[data-radius='md'] .nav-dialog {
   border-color: rgb(255 255 255 / 0.08);
   box-shadow:
     0 0 0 0.5px rgb(0 0 0 / 0.5),
-    0 12px 32px -14px rgb(0 0 0 / 0.6);
+    0 6px 16px -10px rgb(0 0 0 / 0.45);
 }
 
 .settings-group > * + * {
@@ -277,10 +277,14 @@ html[data-radius='md'] .nav-dialog {
 /* 横向标签条隐藏滚动条（仍可滚轮/触控板滑动）。需写在全局 * 规则之后才能覆盖。 */
 .no-scrollbar {
   scrollbar-width: none !important;
+  scrollbar-color: transparent transparent !important;
+  -ms-overflow-style: none !important;
 }
 
 .no-scrollbar::-webkit-scrollbar {
-  display: none;
+  display: none !important;
+  width: 0 !important;
+  height: 0 !important;
 }
 
 /* 彻底隐藏草稿文本框自身的任何内嵌滚动条，仅保留外层卡片滚动条 */
