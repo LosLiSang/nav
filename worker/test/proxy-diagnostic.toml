@@ -1,5 +1,6 @@
 name = "nav-local-proxy-diagnostic"
 main = "proxy-diagnostic.ts"
 compatibility_date = "2025-09-22"
+compatibility_flags = ["global_fetch_strictly_public"]
 
 # Loopback wire URL and ephemeral token supplied by the diagnostic launcher.

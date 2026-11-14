@@ -5,6 +5,32 @@ export interface MetadataTransport {
 }
 
 export class TargetError extends Error {}
+export class PayloadTooLargeError extends Error {}
+
+export async function readBoundedText(request: Request, maxBytes: number): Promise<string> {
+  const contentLength = Number(request.headers.get('Content-Length') || '')
+  if (Number.isFinite(contentLength) && contentLength > maxBytes) {
+    throw new PayloadTooLargeError('payload_too_large')
+  }
+  let text: string
+  if (request.body) {
+    try {
+      const bytes = await readBounded(new Response(request.body), maxBytes, AbortSignal.timeout(10000))
+      text = new TextDecoder().decode(bytes)
+    } catch (error) {
+      if (error instanceof Error && error.message === 'response_too_large') {
+        throw new PayloadTooLargeError('payload_too_large')
+      }
+      throw error
+    }
+  } else {
+    text = await request.text()
+  }
+  if (new TextEncoder().encode(text).byteLength > maxBytes) {
+    throw new PayloadTooLargeError('payload_too_large')
+  }
+  return text
+}
 
 export function normalizeTarget(raw: string): URL {
   if (raw.length > 8192) throw new TargetError('invalid_target')
@@ -78,13 +104,17 @@ export async function readBounded(response: Response, limit: number, signal: Abo
 async function requestPublic(url: URL, _address: string, signal: AbortSignal, maxBytes: number): Promise<Response> {
   const response = await fetch(url, { signal, redirect: 'manual', cache: 'no-store',
     headers: { Accept: '*/*', 'User-Agent': 'nav-metadata/1' } })
-  const bytes = await readBounded(response, maxBytes, signal)
   const headers = new Headers(response.headers)
   // fetch supplies decoded body bytes; don't expose upstream wire encoding/length.
   headers.delete('content-encoding')
   headers.delete('content-length')
   headers.delete('transfer-encoding')
-  return new Response([204, 205, 304].includes(response.status) ? null : bytes,
+  if (response.status >= 300 && response.status < 400) {
+    await response.body?.cancel().catch(() => {})
+    return new Response(null, { status: response.status, headers })
+  }
+  const bytes = await readBounded(response, maxBytes, signal)
+  return new Response([204, 205].includes(response.status) ? null : bytes,
     { status: response.status, headers })
 }
 

@@ -5,8 +5,8 @@ import { normalizeTarget, safeMetadataFetch, type MetadataTransport, TargetError
 export type MetadataKind = 'icon' | 'title'
 type CacheRow = {
   key: string; kind: MetadataKind; scope: string; epoch: number; generation: number
-  value: number[] | null; title: string | null; content_type: string | null
-  fresh_until: number; stale_until: number; retry_at: number; error: string | null
+  value: unknown; title: string | null; content_type: string | null
+  fresh_until: number; stale_until: number; retry_at: number; touched_at: number; error: string | null
 }
 export type MetadataValue = {
   bytes?: Uint8Array; title?: string; contentType: string; version: string
@@ -14,12 +14,118 @@ export type MetadataValue = {
   error?: string; retryAfter?: number; refreshed?: boolean
 }
 const DAY = 86400000
+const ICON_FRESH_MS = 7 * DAY
+const ICON_STALE_MS = 30 * DAY
+const TITLE_FRESH_MS = DAY
+const TITLE_STALE_MS = 7 * DAY
+const ICON_SOURCE_TIMEOUT_MS = 5000
+const MAX_CACHE_ROWS = 10000
+const LRU_ROW_THRESHOLD = 9500
+const MAX_USER_TITLES = 1000
+const LRU_USER_TITLE_THRESHOLD = 950
+const MAX_CACHE_BYTES = 104857600
+const LRU_BYTE_THRESHOLD = 95 * 1024 * 1024
+const LRU_MIN_AGE_MS = 60000
+export const READ_LIMITS = { user: 60, anonymous: 15 } as const
 // Logical UI batches contain <=20 resources; each HTTP invocation does one resource.
 // This keeps D1/subrequest work bounded even on a Free Worker. Three requests may run concurrently.
 export const CACHE_LIMITS = { batch: 20, requestBatch: 1, concurrent: 3, refreshPerMinute: 20, cooldownSeconds: 60 }
 
+function bytesToBase64(bytes: Uint8Array): string {
+  let binary = ''
+  const chunkSize = 0x8000
+  for (let i = 0; i < bytes.length; i += chunkSize) {
+    binary += String.fromCharCode(...bytes.subarray(i, i + chunkSize))
+  }
+  return btoa(binary)
+}
+
+function base64ToBytes(b64: string): Uint8Array | undefined {
+  if (!b64) return undefined
+  try {
+    const binary = atob(b64)
+    if (!binary.length) return undefined
+    const out = new Uint8Array(binary.length)
+    for (let i = 0; i < binary.length; i++) out[i] = binary.charCodeAt(i)
+    return out
+  } catch {
+    return undefined
+  }
+}
+
+function decodeByteArray(arr: unknown[]): Uint8Array | undefined {
+  if (!arr.length) return undefined
+  const out = new Uint8Array(arr.length)
+  for (let i = 0; i < arr.length; i++) {
+    const v = arr[i]
+    if (typeof v !== 'number' || !Number.isInteger(v) || v < 0 || v > 255) return undefined
+    out[i] = v
+  }
+  return out
+}
+
+export function encodeStoredValue(bytes: Uint8Array): string {
+  return JSON.stringify({ bytesBase64: bytesToBase64(bytes) })
+}
+
+export function decodeStoredValue(raw: unknown): Uint8Array | undefined {
+  if (raw == null) return undefined
+  if (raw instanceof Uint8Array) return raw.length ? raw : undefined
+  if (raw instanceof ArrayBuffer) return raw.byteLength ? new Uint8Array(raw) : undefined
+  if (Array.isArray(raw)) return decodeByteArray(raw)
+  if (typeof raw === 'object') {
+    const record = raw as { bytesBase64?: unknown; bytes?: unknown }
+    if (typeof record.bytesBase64 === 'string') return base64ToBytes(record.bytesBase64)
+    if (Array.isArray(record.bytes)) return decodeByteArray(record.bytes)
+    return undefined
+  }
+  if (typeof raw === 'string') {
+    const trimmed = raw.trim()
+    if (!trimmed) return undefined
+    if (trimmed.startsWith('{') || trimmed.startsWith('[')) {
+      try {
+        const parsed: unknown = JSON.parse(trimmed)
+        if (typeof parsed === 'string') return undefined
+        return decodeStoredValue(parsed)
+      } catch {
+        return undefined
+      }
+    }
+    return base64ToBytes(trimmed)
+  }
+  return undefined
+}
+
+export function detectIconContentType(bytes: Uint8Array): string | null {
+  if (bytes.length < 40) return null
+  if (bytes[0] === 0x89 && bytes[1] === 0x50 && bytes[2] === 0x4e && bytes[3] === 0x47) return 'image/png'
+  if (bytes[0] === 0xff && bytes[1] === 0xd8 && bytes[2] === 0xff) return 'image/jpeg'
+  if (bytes[0] === 0x00 && bytes[1] === 0x00 && bytes[2] === 0x01 && bytes[3] === 0x00) return 'image/x-icon'
+  if (
+    bytes.length >= 12 &&
+    bytes[0] === 0x52 && bytes[1] === 0x49 && bytes[2] === 0x46 && bytes[3] === 0x46 &&
+    bytes[8] === 0x57 && bytes[9] === 0x45 && bytes[10] === 0x42 && bytes[11] === 0x50
+  ) {
+    return 'image/webp'
+  }
+  if (
+    bytes.length >= 6 &&
+    bytes[0] === 0x47 && bytes[1] === 0x49 && bytes[2] === 0x46 && bytes[3] === 0x38 &&
+    (bytes[4] === 0x37 || bytes[4] === 0x39) && bytes[5] === 0x61
+  ) {
+    return 'image/gif'
+  }
+  return null
+}
+
 export class MetadataCache {
-  constructor(readonly db: D1Database, readonly transport: MetadataTransport) {}
+  readonly db: D1Database
+  readonly transport: MetadataTransport
+
+  constructor(db: D1Database, transport: MetadataTransport) {
+    this.db = db
+    this.transport = transport
+  }
 
   async epoch(): Promise<number> {
     const row = await this.db.prepare("SELECT epoch FROM metadata_state WHERE id='public-icons'").first<{ epoch: number }>()
@@ -51,7 +157,7 @@ export class MetadataCache {
 
   private fromRow(row: CacheRow, cache: MetadataValue['cache']): MetadataValue {
     return {
-      bytes: cache !== 'NEGATIVE' && row.value ? new Uint8Array(row.value) : undefined,
+      bytes: cache !== 'NEGATIVE' ? decodeStoredValue(row.value) : undefined,
       title: cache !== 'NEGATIVE' ? row.title ?? undefined : undefined,
       contentType: row.content_type || 'application/octet-stream',
       version: `${row.epoch}.${row.generation}`, cache,
@@ -60,9 +166,16 @@ export class MetadataCache {
     }
   }
 
+  private async touchIfStale(row: CacheRow, now: number): Promise<void> {
+    if (now - row.touched_at > DAY) {
+      await this.db.prepare('UPDATE metadata_cache SET touched_at = ? WHERE key = ? AND touched_at < ?')
+        .bind(now, row.key, now - DAY).run()
+    }
+  }
+
   private async fetchValue(kind: MetadataKind, target: string) {
-    const signal = AbortSignal.timeout(12000)
     if (kind === 'title') {
+      const signal = AbortSignal.timeout(12000)
       const { response, bytes } = await safeMetadataFetch(target, this.transport, signal, 256 * 1024)
       if (!response.ok) throw new Error('upstream_failed')
       const type = response.headers.get('content-type')?.toLowerCase() || ''
@@ -83,16 +196,15 @@ export class MetadataCache {
       `https://www.google.com/s2/favicons?domain=${encodeURIComponent(host)}&sz=64`]
     for (const candidate of candidates) {
       try {
+        const signal = AbortSignal.timeout(ICON_SOURCE_TIMEOUT_MS)
         const { response, bytes } = await safeMetadataFetch(candidate, this.transport, signal, 256 * 1024)
         if (!response.ok) continue
         // Do not store SVG, HTML, unknown executables or source-controlled Content-Type.
-        const png = bytes[0] === 137 && bytes[1] === 80 && bytes[2] === 78 && bytes[3] === 71
-        const jpeg = bytes[0] === 255 && bytes[1] === 216 && bytes[2] === 255
-        const ico = bytes[0] === 0 && bytes[1] === 0 && bytes[2] === 1 && bytes[3] === 0
-        if (bytes.length < 40 || (!png && !jpeg && !ico)) continue
-        return { bytes, contentType: png ? 'image/png' : jpeg ? 'image/jpeg' : 'image/x-icon', size: bytes.length }
+        const contentType = detectIconContentType(bytes)
+        if (!contentType) continue
+        return { bytes, contentType, size: bytes.length }
       } catch (error) {
-        if (error instanceof TargetError || signal.aborted) throw error
+        if (error instanceof TargetError) throw error
       }
     }
     throw new Error('no_valid_icon')
@@ -100,8 +212,9 @@ export class MetadataCache {
 
   async read(kind: MetadataKind, raw: string, uid: string | undefined, client: string, refresh = false): Promise<MetadataValue> {
     const { key, target, scope } = await this.identity(kind, raw, uid)
+    const coldLimit = uid ? READ_LIMITS.user : READ_LIMITS.anonymous
     if (!scope) {
-      if (!await this.quota(`read:${client}`, 1, 60)) return { cache: 'NONE', contentType: '', version: '0', error: 'rate_limited', retryAfter: 60 }
+      if (!await this.quota(`read:${client}`, 1, coldLimit)) return { cache: 'NONE', contentType: '', version: '0', error: 'rate_limited', retryAfter: 60 }
       try { return { ...await this.fetchValue(kind, target), cache: 'NONE', version: '0' } }
       catch (error) {
         if (error instanceof TargetError) throw error
@@ -112,28 +225,53 @@ export class MetadataCache {
     const now = Date.now()
     const row = await this.db.prepare('SELECT * FROM metadata_cache WHERE key=?').bind(key).first<CacheRow>()
     const valid = row?.epoch === epoch ? row : null
-    const hasValue = valid && (valid.title !== null || valid.value !== null)
+    const existingBytes = valid && kind === 'icon' ? decodeStoredValue(valid.value) : undefined
+    const hasIconBytes = kind === 'icon' && Boolean(existingBytes && existingBytes.length > 0)
+    const hasValue = kind === 'icon' ? hasIconBytes : Boolean(valid && valid.title !== null)
+    const canServeStale = hasIconBytes || (hasValue && Boolean(valid && valid.stale_until > now))
     if (!refresh && valid) {
-      if (hasValue && valid.fresh_until > now) return this.fromRow(valid, 'HIT')
-      if (valid.retry_at > now) return this.fromRow(valid, hasValue && valid.stale_until > now ? 'STALE' : 'NEGATIVE')
+      if (hasValue && valid.fresh_until > now) {
+        await this.touchIfStale(valid, now)
+        return this.fromRow(valid, 'HIT')
+      }
+      if (valid.retry_at > now) {
+        if (canServeStale) await this.touchIfStale(valid, now)
+        return this.fromRow(valid, canServeStale ? 'STALE' : 'NEGATIVE')
+      }
     }
-    if (!await this.quota(`read:${client}`, 1, 60)) {
+    if (!await this.quota(`read:${client}`, 1, coldLimit)) {
+      if (!refresh && valid && canServeStale) {
+        await this.touchIfStale(valid, now)
+        return this.fromRow(valid, 'STALE')
+      }
       return { cache: 'PENDING', contentType: '', version: '0', error: 'rate_limited', retryAfter: 60 }
     }
-    // Expired values, quotas and journals are reclaimed in bounded batches only.
+    // Expired values, LRU pressure near CACHE_LIMITS, quotas and journals are reclaimed in bounded batches only.
     await this.db.batch([
       this.db.prepare(`DELETE FROM metadata_cache WHERE key IN
         (SELECT key FROM metadata_cache WHERE stale_until < ? AND retry_at < ? AND lease_until < ?
-          AND touched_at < ? ORDER BY touched_at LIMIT 100)`).bind(now, now, now, now - 7 * DAY),
+          AND touched_at < ? AND key != ? ORDER BY touched_at LIMIT 100)`).bind(now, now, now, now - 7 * DAY, key),
+      this.db.prepare(`DELETE FROM metadata_cache WHERE key IN
+        (SELECT key FROM metadata_cache WHERE (SELECT COUNT(*) FROM metadata_cache) >= ?
+          AND lease_until <= ? AND key != ? ORDER BY touched_at ASC LIMIT 200)`).bind(LRU_ROW_THRESHOLD, now, key),
+      this.db.prepare(`DELETE FROM metadata_cache WHERE key IN
+        (SELECT key FROM metadata_cache WHERE ? = 'title'
+          AND (SELECT COUNT(*) FROM metadata_cache WHERE scope = ? AND kind = 'title') >= ?
+          AND scope = ? AND kind = 'title' AND lease_until <= ? AND key != ?
+          ORDER BY touched_at ASC LIMIT 50)`).bind(kind, scope, LRU_USER_TITLE_THRESHOLD, scope, now, key),
+      this.db.prepare(`DELETE FROM metadata_cache WHERE key IN
+        (SELECT key FROM metadata_cache WHERE (SELECT COALESCE(SUM(byte_size), 0) FROM metadata_cache) >= ?
+          AND touched_at < ? AND lease_until <= ? AND key != ?
+          ORDER BY touched_at ASC LIMIT 100)`).bind(LRU_BYTE_THRESHOLD, now - LRU_MIN_AGE_MS, now, key),
       this.db.prepare('DELETE FROM metadata_limits WHERE id IN (SELECT id FROM metadata_limits WHERE reset_at < ? LIMIT 100)').bind(now - DAY),
       this.db.prepare('DELETE FROM metadata_operations WHERE rowid IN (SELECT rowid FROM metadata_operations WHERE expires_at < ? LIMIT 100)').bind(now),
       this.db.prepare('DELETE FROM metadata_audit WHERE id IN (SELECT id FROM metadata_audit WHERE created_at < ? LIMIT 100)').bind(now - 7 * DAY),
     ])
     await this.db.prepare(`INSERT OR IGNORE INTO metadata_cache (key, kind, scope, epoch, touched_at)
       SELECT ?, ?, ?, ?, ? WHERE
-        (SELECT COUNT(*) FROM metadata_cache) < 10000 AND
-        (?='icon' OR (SELECT COUNT(*) FROM metadata_cache WHERE scope=? AND kind='title') < 1000)`)
-      .bind(key, kind, scope, epoch, now, kind, scope).run()
+        (SELECT COUNT(*) FROM metadata_cache) < ? AND
+        (?='icon' OR (SELECT COUNT(*) FROM metadata_cache WHERE scope=? AND kind='title') < ?)`)
+      .bind(key, kind, scope, epoch, now, MAX_CACHE_ROWS, kind, scope, MAX_USER_TITLES).run()
     const owner = crypto.randomUUID()
     const lease = await this.db.prepare(`UPDATE metadata_cache SET lease_owner=?, lease_until=?, touched_at=?,
         epoch=?, value=CASE WHEN epoch=? THEN value ELSE NULL END,
@@ -142,7 +280,10 @@ export class MetadataCache {
         (SELECT COUNT(*) FROM metadata_cache WHERE lease_until > ?) < ?
       RETURNING key`).bind(owner, now + 30000, now, epoch, epoch, epoch, epoch, key, now, now, CACHE_LIMITS.concurrent).first()
     if (!lease) {
-      if (hasValue && valid.stale_until > now) return this.fromRow(valid, 'STALE')
+      if (valid && canServeStale) {
+        await this.touchIfStale(valid, now)
+        return this.fromRow(valid, 'STALE')
+      }
       const exists = await this.db.prepare('SELECT key FROM metadata_cache WHERE key=?').bind(key).first()
       return { cache: 'PENDING', contentType: '', version: '0', error: exists ? 'pending' : 'capacity_limit', retryAfter: 2 }
     }
@@ -153,10 +294,16 @@ export class MetadataCache {
           generation=generation+1, fresh_until=?, stale_until=?, retry_at=0, error=NULL, lease_owner=NULL, lease_until=0
         WHERE key=? AND lease_owner=? AND lease_until > ? AND epoch=?
           AND (?='title' OR epoch=(SELECT epoch FROM metadata_state WHERE id='public-icons'))
-          AND (SELECT COALESCE(SUM(byte_size),0) FROM metadata_cache) - byte_size + ? <= 104857600
-        RETURNING *`).bind(kind === 'icon' ? Array.from(value.bytes) : null, 'title' in value ? value.title : null,
-          value.contentType, value.size, finished + (kind === 'icon' ? 7 * DAY : DAY), finished + 7 * DAY,
-          key, owner, finished, epoch, kind, value.size).first<CacheRow>()
+          AND (SELECT COALESCE(SUM(byte_size),0) FROM metadata_cache) - byte_size + ? <= ?
+        RETURNING *`).bind(
+          kind === 'icon' ? encodeStoredValue(value.bytes) : null,
+          'title' in value ? value.title : null,
+          value.contentType,
+          value.size,
+          finished + (kind === 'icon' ? ICON_FRESH_MS : TITLE_FRESH_MS),
+          finished + (kind === 'icon' ? ICON_STALE_MS : TITLE_STALE_MS),
+          key, owner, finished, epoch, kind, value.size, MAX_CACHE_BYTES,
+        ).first<CacheRow>()
       if (!saved) {
         await this.db.prepare('UPDATE metadata_cache SET lease_owner=NULL, lease_until=0 WHERE key=? AND lease_owner=?').bind(key, owner).run()
         return { cache: 'PENDING', contentType: '', version: '0', error: 'superseded_or_capacity', retryAfter: 2 }
@@ -164,12 +311,19 @@ export class MetadataCache {
       return { ...this.fromRow(saved, 'MISS'), refreshed: true }
     } catch (error) {
       const code = error instanceof TargetError ? error.message : 'fetch_failed'
+      const retryMs = hasIconBytes ? 60000 : 300000
       const failed = await this.db.prepare(`UPDATE metadata_cache SET error=?, retry_at=?, lease_owner=NULL, lease_until=0
         WHERE key=? AND lease_owner=? AND epoch=?
           AND (?='title' OR epoch=(SELECT epoch FROM metadata_state WHERE id='public-icons'))
-        RETURNING *`).bind(code, Date.now() + 300000, key, owner, epoch, kind).first<CacheRow>()
+        RETURNING *`).bind(code, Date.now() + retryMs, key, owner, epoch, kind).first<CacheRow>()
       if (error instanceof TargetError) throw error
-      if (failed) return this.fromRow(failed, hasValue && failed.stale_until > Date.now() ? 'STALE' : 'NEGATIVE')
+      if (failed) {
+        const failedBytes = kind === 'icon' ? decodeStoredValue(failed.value) : undefined
+        const canServeFailedStale = kind === 'icon'
+          ? Boolean(failedBytes && failedBytes.length > 0)
+          : Boolean(failed.title !== null && failed.stale_until > Date.now())
+        return this.fromRow(failed, canServeFailedStale ? 'STALE' : 'NEGATIVE')
+      }
       return { cache: 'PENDING', contentType: '', version: '0', error: 'superseded', retryAfter: 2 }
     }
   }
