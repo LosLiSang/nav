@@ -1,7 +1,8 @@
 import { createPortal } from 'react-dom'
-import { useRef, useState } from 'react'
+import { useEffect, useId, useRef, useState } from 'react'
 import { Camera, Check, ChevronDown, Edit3, Folder, Loader2, Shield, X } from 'lucide-react'
-import { faviconFor, fetchWebsiteTitle, normalizeIconUrl, normalizeUrl } from '../lib/utils'
+import { faviconFor, fetchWebsiteTitle, hostnameOf, normalizeIconUrl, normalizeUrl } from '../lib/utils'
+import { useNavStore } from '../store/useNavStore'
 import { IconPickerModal } from './IconPickerModal'
 import type { Bookmark, Category, SubCategory } from '../types'
 
@@ -18,6 +19,8 @@ type Props = {
     title: string
     url: string
     iconUrl?: string
+    note?: string
+    isPrivate?: boolean
   }) => Promise<void>
 }
 
@@ -30,6 +33,8 @@ export function BookmarkDialog({
   onCancel,
   onSubmit,
 }: Props) {
+  const titleId = useId()
+  const cachedIcons = useNavStore((s) => s.cachedIcons)
   const isSubTarget = Boolean(bookmark?.subCategoryId || defaultSubCategoryId)
   const [targetType, setTargetType] = useState<'main' | 'sub'>(isSubTarget ? 'sub' : 'main')
   const [title, setTitle] = useState(bookmark?.title ?? '')
@@ -41,17 +46,40 @@ export function BookmarkDialog({
     bookmark?.subCategoryId ?? defaultSubCategoryId ?? subCategories[0]?.id ?? '',
   )
   const [iconUrl, setIconUrl] = useState(bookmark?.iconUrl ?? '')
-  const [note, setNote] = useState('')
-  const [showNote, setShowNote] = useState(false)
+  const [note, setNote] = useState(bookmark?.note ?? '')
+  const [showNote, setShowNote] = useState(Boolean(bookmark?.note?.trim()))
   const [showCategorySelect, setShowCategorySelect] = useState(false)
   const [showIconPicker, setShowIconPicker] = useState(false)
   const [showPrivacy, setShowPrivacy] = useState(false)
-  const [isPrivate, setIsPrivate] = useState(false)
+  const [isPrivate, setIsPrivate] = useState(Boolean(bookmark?.isPrivate))
   const [fetchingTitle, setFetchingTitle] = useState(false)
   const [fetchStatus, setFetchStatus] = useState<'idle' | 'failed' | 'success'>('idle')
   const [saving, setSaving] = useState(false)
-  const displayIconUrl = iconUrl ? normalizeIconUrl(iconUrl) : (url.trim() ? faviconFor(url) : '')
+  const host = url.trim() ? hostnameOf(url) : ''
+  const displayIconUrl = iconUrl
+    ? normalizeIconUrl(iconUrl)
+    : host
+      ? cachedIcons[host] || faviconFor(url)
+      : ''
   const urlInputRef = useRef<HTMLInputElement>(null)
+
+  useEffect(() => {
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key !== 'Escape' || showIconPicker) return
+      event.stopPropagation()
+      if (showPrivacy) {
+        setShowPrivacy(false)
+        return
+      }
+      if (showCategorySelect) {
+        setShowCategorySelect(false)
+        return
+      }
+      onCancel()
+    }
+    document.addEventListener('keydown', onKeyDown)
+    return () => document.removeEventListener('keydown', onKeyDown)
+  }, [onCancel, showCategorySelect, showIconPicker, showPrivacy])
 
   const currentCategory =
     targetType === 'main'
@@ -94,12 +122,18 @@ export function BookmarkDialog({
         subCategoryId: targetType === 'sub' ? subCategoryId : undefined,
         // 顺手清掉旧版选择器留下的双重编码，让数据在编辑时逐步自愈
         iconUrl: normalizeIconUrl(iconUrl.trim()) || undefined,
+        note: note.trim() || undefined,
+        isPrivate: isPrivate || undefined,
       })
       if (keepOpen) {
         setTitle('')
         setUrl('')
         setIconUrl('')
         setNote('')
+        setShowNote(false)
+        setIsPrivate(false)
+        setShowPrivacy(false)
+        setShowCategorySelect(false)
         urlInputRef.current?.focus()
       } else {
         onCancel()
@@ -111,14 +145,20 @@ export function BookmarkDialog({
 
   return createPortal(
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4 backdrop-blur-sm">
-      <div className="nav-dialog max-h-[90vh] w-full max-w-lg overflow-y-auto rounded-2xl bg-white dark:bg-neutral-900 p-4 sm:p-6 shadow-2xl animate-in fade-in zoom-in-95 duration-150">
+      <div
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby={titleId}
+        className="nav-dialog flex max-h-[90vh] w-full max-w-lg flex-col overflow-hidden rounded-2xl bg-white dark:bg-neutral-900 shadow-2xl animate-in fade-in zoom-in-95 duration-150"
+      >
         {/* Header */}
-        <div className="flex items-center justify-between pb-4 border-b border-neutral-100 dark:border-neutral-800">
-          <h2 className="text-lg font-semibold text-neutral-800 dark:text-neutral-200">
+        <div className="flex shrink-0 items-center justify-between border-b border-neutral-100 px-4 py-3.5 dark:border-neutral-800 sm:px-6 sm:py-4">
+          <h2 id={titleId} className="text-lg font-semibold text-neutral-800 dark:text-neutral-200">
             {bookmark ? '编辑网址' : '添加网址'}
           </h2>
           <button
             type="button"
+            aria-label="关闭对话框"
             onClick={onCancel}
             className="text-neutral-400 dark:text-neutral-500 hover:text-neutral-600 dark:hover:text-neutral-300 transition"
           >
@@ -131,8 +171,9 @@ export function BookmarkDialog({
             e.preventDefault()
             void handleSubmit(false)
           }}
-          className="mt-5 space-y-4 text-xs text-neutral-700 dark:text-neutral-200"
+          className="flex min-h-0 flex-1 flex-col text-xs text-neutral-700 dark:text-neutral-200"
         >
+          <div className="min-h-0 flex-1 space-y-4 overflow-y-auto px-4 py-4 sm:px-6">
           {/* Row 1: Website Address + 抓取标题 Button */}
           <div className="flex items-center gap-2">
             <div className="relative min-w-0 flex-1">
@@ -184,6 +225,7 @@ export function BookmarkDialog({
             >
               {displayIconUrl ? (
                 <img
+                  key={displayIconUrl}
                   src={displayIconUrl}
                   alt=""
                   className="h-5 w-5 object-contain rounded"
@@ -335,9 +377,10 @@ export function BookmarkDialog({
               className="w-full rounded-xl border border-neutral-200 dark:border-neutral-700 bg-white dark:bg-neutral-900 p-3 text-xs outline-none focus:border-orange-500"
             />
           )}
+          </div>
 
-          {/* Row 4: Privacy Settings (Left) & Action Buttons (Right) */}
-          <div className="flex flex-wrap items-center justify-between gap-2 border-t border-neutral-100 dark:border-neutral-800 pt-4">
+          {/* Row 4 (Fixed Footer): Privacy Settings (Left) & Action Buttons (Right) */}
+          <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-t border-neutral-100 px-4 py-3.5 dark:border-neutral-800 sm:px-6">
             <div className="relative">
               <button
                 type="button"
@@ -350,7 +393,7 @@ export function BookmarkDialog({
               </button>
 
               {showPrivacy && (
-                <div className="absolute left-0 top-7 z-20 w-44 rounded-xl border border-neutral-100 dark:border-neutral-800 bg-white dark:bg-neutral-900 p-2.5 shadow-xl">
+                <div className="absolute bottom-full left-0 z-20 mb-2 w-44 rounded-xl border border-neutral-100 dark:border-neutral-800 bg-white dark:bg-neutral-900 p-2.5 shadow-xl">
                   <label className="flex items-center gap-2 cursor-pointer">
                     <input
                       type="checkbox"

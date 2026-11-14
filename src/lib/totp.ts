@@ -1,5 +1,11 @@
-function base32ToBytes(base32: string): Uint8Array {
-  const cleaned = base32.toUpperCase().replace(/[\s=-]/g, '')
+function base32ToBytes(base32: string): Uint8Array | null {
+  const normalized = base32.toUpperCase().replace(/[\s-]+/g, '')
+  if (!normalized || !/^[A-Z2-7]+={0,6}$/.test(normalized)) {
+    return null
+  }
+  const cleaned = normalized.replace(/=+$/, '')
+  if (!cleaned) return null
+
   const alphabet = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ234567'
   let bits = 0
   let value = 0
@@ -7,7 +13,7 @@ function base32ToBytes(base32: string): Uint8Array {
 
   for (let i = 0; i < cleaned.length; i++) {
     const idx = alphabet.indexOf(cleaned[i])
-    if (idx === -1) continue
+    if (idx === -1) return null
     value = (value << 5) | idx
     bits += 5
     if (bits >= 8) {
@@ -15,7 +21,7 @@ function base32ToBytes(base32: string): Uint8Array {
       bits -= 8
     }
   }
-  return new Uint8Array(bytes)
+  return bytes.length > 0 ? new Uint8Array(bytes) : null
 }
 
 export async function generateTotp(
@@ -30,8 +36,8 @@ export async function generateTotp(
 
   try {
     const secretBytes = base32ToBytes(secret)
-    if (secretBytes.length === 0) {
-      return { code: '000000', remainingSec, progress }
+    if (!secretBytes || secretBytes.length === 0) {
+      return { code: '------', remainingSec, progress }
     }
 
     const counterBuffer = new ArrayBuffer(8)

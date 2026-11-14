@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react'
+import { useShallow } from 'zustand/react/shallow'
 import {
   Cloud,
   CloudOff,
@@ -79,6 +80,7 @@ export function SyncTab() {
     importOffer,
     syncConfig,
     autoSync,
+    syncSensitive,
     syncStatus,
     syncMessage,
     localUpdatedAt,
@@ -90,10 +92,35 @@ export function SyncTab() {
     resolveImport,
     hasUnsyncedChanges,
     setAutoSync,
+    setSyncSensitive,
     syncNow,
     pushToCloud,
     pullFromCloud,
-  } = useNavStore()
+  } = useNavStore(
+    useShallow((s) => ({
+      account: s.account,
+      accountMessage: s.accountMessage,
+      importOffer: s.importOffer,
+      syncConfig: s.syncConfig,
+      autoSync: s.autoSync,
+      syncSensitive: s.syncSensitive,
+      syncStatus: s.syncStatus,
+      syncMessage: s.syncMessage,
+      localUpdatedAt: s.localUpdatedAt,
+      remoteUpdatedAt: s.remoteUpdatedAt,
+      lastSyncedAt: s.lastSyncedAt,
+      login: s.login,
+      logout: s.logout,
+      refreshAccount: s.refreshAccount,
+      resolveImport: s.resolveImport,
+      hasUnsyncedChanges: s.hasUnsyncedChanges,
+      setAutoSync: s.setAutoSync,
+      setSyncSensitive: s.setSyncSensitive,
+      syncNow: s.syncNow,
+      pushToCloud: s.pushToCloud,
+      pullFromCloud: s.pullFromCloud,
+    })),
+  )
   const [showHelp, setShowHelp] = useState(false)
   const [serverUrl, setServerUrl] = useState(loadServerUrl())
   const [busy, setBusy] = useState(false)
@@ -248,6 +275,21 @@ export function SyncTab() {
               checked={autoSync}
               onChange={(e) => setAutoSync(e.target.checked)}
               className="nav-switch"
+            />
+          </label>
+          <label className="flex cursor-pointer items-center justify-between gap-3 text-[13px] text-neutral-900 dark:text-neutral-100">
+            <span className="min-w-0">
+              <span className="block">同步 2FA 密钥与天气 API 密钥</span>
+              <span className="block text-[11px] text-neutral-500 dark:text-neutral-400">
+                关闭后仅留在本机，不随云端快照上传或覆盖
+              </span>
+            </span>
+            <input
+              type="checkbox"
+              role="switch"
+              checked={syncSensitive}
+              onChange={(e) => setSyncSensitive(e.target.checked)}
+              className="nav-switch shrink-0"
             />
           </label>
 

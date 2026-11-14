@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import { Loader2, RefreshCw, ShieldAlert } from 'lucide-react'
+import { useShallow } from 'zustand/react/shallow'
 import { useNavStore } from '../store/useNavStore'
 import { cacheCapabilities, invalidatePublicCache, refreshServerCache, type CacheCapabilities, type CacheKind, type CacheResult, type CacheTarget } from '../lib/metadataCache'
 import type { Bookmark } from '../types'
@@ -11,7 +12,15 @@ const statusText: Record<CacheResult['status'], string> = {
 }
 
 export function ServerCachePanel({ currentPageBookmarks }: { currentPageBookmarks: Bookmark[] }) {
-  const { session, bookmarks, categories, subCategories, applyServerIcon } = useNavStore()
+  const { session, bookmarks, categories, subCategories, applyServerIcon } = useNavStore(
+    useShallow((s) => ({
+      session: s.session,
+      bookmarks: s.bookmarks,
+      categories: s.categories,
+      subCategories: s.subCategories,
+      applyServerIcon: s.applyServerIcon,
+    })),
+  )
   const [caps, setCaps] = useState<CacheCapabilities | null>(null)
   const [error, setError] = useState('')
   const [selected, setSelected] = useState<string[]>(() => currentPageBookmarks.map(b => b.id))
@@ -145,24 +154,26 @@ export function ServerCachePanel({ currentPageBookmarks }: { currentPageBookmark
       <h3 className="flex items-center gap-2 font-medium"><RefreshCw className="h-4 w-4" />本地及服务端联合刷新</h3>
       <p className="leading-relaxed text-neutral-600 dark:text-neutral-300">先刷新服务端，成功后更新本机图标；失败保留旧值。标题仅刷新自动抓取缓存，不修改已保存的书签标题。仅处理已同步书签。</p>
       {!session || session.user.status !== 'active' ? <p>请先使用已审批的账号登录。上方仅本地清理不需要登录。</p> :
-        <fieldset disabled={running || !caps} className="space-y-3 disabled:opacity-60">
+        <fieldset disabled={running || !caps} className="min-w-0 max-w-full space-y-3 disabled:opacity-60">
           <legend className="sr-only">联合刷新范围</legend>
-          <div className="flex flex-wrap gap-2">
-            <label className="flex min-w-0 items-center gap-2">范围
+          <div className="flex min-w-0 max-w-full flex-wrap gap-2">
+            <label className="flex min-w-0 max-w-full items-center gap-2">
+              <span className="shrink-0">范围</span>
               <select aria-label="联合刷新范围" defaultValue="current" onChange={event => {
                 const value = event.target.value
                 const rows = value === 'all' ? bookmarks : value === 'current' ? currentPageBookmarks :
                   bookmarks.filter(b => b.categoryId === value || b.subCategoryId === value)
                 setSelected(rows.map(b => b.id)); setResults([])
-              }} className="min-w-0 max-w-full rounded border border-neutral-300 bg-transparent px-2 py-1 dark:border-neutral-600">
+              }} className="min-w-0 max-w-full flex-1 rounded border border-neutral-300 bg-transparent px-2 py-1 dark:border-neutral-600">
                 <option value="current">当前页</option><option value="all">全部本人书签</option>
                 {categories.map(c => <option key={c.id} value={c.id}>{c.name}</option>)}
                 {subCategories.map(c => <option key={c.id} value={c.id}>{c.name}</option>)}
               </select>
             </label>
-            <label className="flex items-center gap-2">资源
+            <label className="flex min-w-0 max-w-full items-center gap-2">
+              <span className="shrink-0">资源</span>
               <select aria-label="联合刷新资源" value={kind} onChange={event => { setKind(event.target.value as CacheKind | 'both'); setResults([]) }}
-                className="rounded border border-neutral-300 bg-transparent px-2 py-1 dark:border-neutral-600">
+                className="min-w-0 max-w-full flex-1 rounded border border-neutral-300 bg-transparent px-2 py-1 dark:border-neutral-600">
                 <option value="icon">图标</option><option value="title">标题</option><option value="both">图标和标题</option>
               </select>
             </label>
