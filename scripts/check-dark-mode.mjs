@@ -167,7 +167,7 @@ const PANELS = [
   {
     id: '7-edit-category',
     name: '编辑分类弹窗 (EditCategoryModal in MainCategoryCard)',
-    setup: `(() => { const cat = document.querySelector('button span.rounded-full')?.closest('button'); if (!cat) return null; const r = cat.getBoundingClientRect(); cat.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, clientX: r.left + 10, clientY: r.top + 10 })); return cat })()`,
+    setup: `(() => { const cat = document.querySelector('main button[data-active] span.rounded-full')?.closest('button'); if (!cat) return null; const r = cat.getBoundingClientRect(); cat.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, clientX: r.left + 10, clientY: r.top + 10 })); return cat })()`,
     click: `[...document.querySelectorAll('button')].find((b) => b.textContent.includes('编辑分类'))`,
   },
   {
