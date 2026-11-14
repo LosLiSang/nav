@@ -1,5 +1,5 @@
 import { createPortal } from 'react-dom'
-import { Fragment, useEffect, useState, type ReactNode } from 'react'
+import { Fragment, useEffect, useRef, useState, type ReactNode } from 'react'
 import {
   AlertCircle,
   Check,
@@ -17,6 +17,7 @@ import {
   type LucideIcon,
 } from 'lucide-react'
 import { WALLPAPER_PRESETS } from '../lib/defaults'
+import { scrollActiveChild } from '../lib/utils'
 import { CONTENT_WIDTH_MAX, CONTENT_WIDTH_MIN, CONTENT_WIDTH_PRESETS, resolveContentWidth } from '../lib/contentWidth'
 import { RangeInput } from './RangeInput'
 import { useNavStore } from '../store/useNavStore'
@@ -119,11 +120,16 @@ export function SettingsPanel({
   const syncConfig = useNavStore((s) => s.syncConfig)
   const syncStatus = useNavStore((s) => s.syncStatus)
   const [activeTab, setActiveTab] = useState<TabType>(initialTab || 'appearance')
+  const navRef = useRef<HTMLElement>(null)
   const [showFallbackIconPicker, setShowFallbackIconPicker] = useState(false)
   const [customUrl, setCustomUrl] = useState(settings.wallpaperUrl)
   const [testCity, setTestCity] = useState(settings.weatherCity || '广州')
   const [testingWeather, setTestingWeather] = useState(false)
   const [testResult, setTestResult] = useState<{ success: boolean; data?: WeatherInfo; error?: string } | null>(null)
+
+  useEffect(() => {
+    scrollActiveChild(navRef.current)
+  }, [activeTab])
 
   // Esc 关闭；图标库子弹窗打开时交给子弹窗处理。
   useEffect(() => {
@@ -622,10 +628,11 @@ export function SettingsPanel({
           <div className="hidden h-12 shrink-0 items-center px-5 sm:flex">
             <span className="text-[15px] font-semibold">设置</span>
           </div>
-          <nav aria-label="设置分类" className="flex gap-1 overflow-x-auto p-2 no-scrollbar sm:flex-col sm:overflow-y-auto sm:px-3 sm:pt-0">
+          <nav ref={navRef} aria-label="设置分类" className="flex gap-1 overflow-x-auto p-2 no-scrollbar sm:flex-col sm:overflow-y-auto sm:px-3 sm:pt-0">
             {/* 账户卡片，仿 Apple ID 入口 */}
             <button
               type="button"
+              data-active={activeTab === 'profile'}
               aria-current={activeTab === 'profile' ? 'page' : undefined}
               onClick={() => setActiveTab('profile')}
               className={`${navItemClass(activeTab === 'profile')} sm:py-2`}
@@ -660,6 +667,7 @@ export function SettingsPanel({
                     <button
                       key={tab.id}
                       type="button"
+                      data-active={selected}
                       aria-current={selected ? 'page' : undefined}
                       onClick={() => setActiveTab(tab.id)}
                       className={navItemClass(selected)}

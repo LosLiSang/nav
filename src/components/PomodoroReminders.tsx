@@ -15,12 +15,14 @@ import { RangeInput } from './RangeInput'
 function ReminderSettingsFields({ timer }: { timer: PomodoroController }) {
   return (
     <div className="space-y-2.5 text-xs">
-      <label className="flex cursor-pointer items-center gap-2 text-neutral-700 dark:text-neutral-200">
-        <input type="checkbox" aria-label="启用声音提醒" checked={timer.preferences.sound} onChange={e => timer.setSound(e.target.checked)} className="accent-orange-500" />
-        <Volume2 className="h-3.5 w-3.5 shrink-0" />
-        声音提醒
-        <button type="button" aria-label="试听提醒音" disabled={!timer.preferences.sound} onClick={e => { e.preventDefault(); void timer.previewSound() }} className="ml-auto rounded-md border border-neutral-200 dark:border-neutral-700 px-2 py-0.5 hover:bg-white dark:hover:bg-neutral-800 disabled:opacity-40">试听</button>
-      </label>
+      <div className="flex items-center gap-2 text-neutral-700 dark:text-neutral-200">
+        <label className="flex min-w-0 flex-1 cursor-pointer items-center gap-2">
+          <input type="checkbox" aria-label="启用声音提醒" checked={timer.preferences.sound} onChange={e => timer.setSound(e.target.checked)} className="accent-orange-500" />
+          <Volume2 className="h-3.5 w-3.5 shrink-0" />
+          <span>声音提醒</span>
+        </label>
+        <button type="button" aria-label="试听提醒音" disabled={!timer.preferences.sound} onClick={() => void timer.previewSound()} className="shrink-0 rounded-md border border-neutral-200 dark:border-neutral-700 px-2 py-0.5 hover:bg-white dark:hover:bg-neutral-800 disabled:opacity-40">试听</button>
+      </div>
       {timer.preferences.sound && (
         <div className="space-y-1.5 px-1">
           <div className="flex justify-between text-[11px] text-neutral-600 dark:text-neutral-400"><span>音量</span><span>{timer.preferences.volume}%</span></div>
@@ -84,17 +86,29 @@ export function PomodoroSettingsDialog({ timer, open, onClose }: { timer: Pomodo
     // 仅在弹窗打开时同步最新已保存配置，输入过程不被保存值覆盖。
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [open])
+  useEffect(() => {
+    if (!open) return
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        e.stopPropagation()
+        onClose()
+      }
+    }
+    document.addEventListener('keydown', onKey)
+    return () => document.removeEventListener('keydown', onKey)
+  }, [open, onClose])
   if (!open) return null
   return createPortal(
     <div className="fixed inset-0 z-[80] flex items-center justify-center bg-black/40 p-4 backdrop-blur-sm" onClick={onClose}>
       <div
         data-testid="pomodoro-settings-dialog"
         role="dialog"
+        aria-modal="true"
         aria-label="专注设置"
-        className="nav-dialog w-full max-w-sm rounded-2xl border border-neutral-200/80 dark:border-neutral-800 bg-white dark:bg-neutral-900 p-5 text-neutral-800 dark:text-neutral-200 shadow-2xl max-h-[85vh] overflow-y-auto"
+        className="nav-dialog flex max-h-[85vh] w-full max-w-sm flex-col overflow-hidden rounded-2xl border border-neutral-200/80 dark:border-neutral-800 bg-white dark:bg-neutral-900 text-neutral-800 dark:text-neutral-200 shadow-2xl"
         onClick={(e) => e.stopPropagation()}
       >
-        <div className="mb-3 flex items-center justify-between">
+        <div className="flex shrink-0 items-center justify-between border-b border-neutral-100 dark:border-neutral-800 px-5 py-3.5">
           <div className="flex items-center gap-2">
             <div className="flex h-7 w-7 items-center justify-center rounded-lg bg-orange-50 dark:bg-orange-950/40 text-orange-600 dark:text-orange-400">
               <TimerIcon className="h-4 w-4" />
@@ -106,44 +120,46 @@ export function PomodoroSettingsDialog({ timer, open, onClose }: { timer: Pomodo
           </button>
         </div>
 
-        <section className="space-y-2.5 rounded-xl border border-black/5 dark:border-white/10 bg-black/[0.02] dark:bg-white/[0.02] p-3">
-          <h3 className="font-semibold text-neutral-700 dark:text-neutral-200">结束提醒</h3>
-          <ReminderSettingsFields timer={timer} />
-          <p className="text-[11px] leading-relaxed text-neutral-500 dark:text-neutral-400">
-            页面提示默认开启。阶段结束后自动开始下一阶段；后台或休眠可能延迟，恢复后下一阶段从当时重新计时。关闭页面不提醒，刷新不恢复计时。提醒偏好只保存在本设备。
-          </p>
-        </section>
+        <div className="min-h-0 flex-1 overflow-y-auto px-5 py-4">
+          <section className="space-y-2.5 rounded-xl border border-black/5 dark:border-white/10 bg-black/[0.02] dark:bg-white/[0.02] p-3">
+            <h3 className="font-semibold text-neutral-700 dark:text-neutral-200">结束提醒</h3>
+            <ReminderSettingsFields timer={timer} />
+            <p className="text-[11px] leading-relaxed text-neutral-500 dark:text-neutral-400">
+              页面提示默认开启。阶段结束后自动开始下一阶段；后台或休眠可能延迟，恢复后下一阶段从当时重新计时。关闭页面不提醒，刷新不恢复计时。提醒偏好只保存在本设备。
+            </p>
+          </section>
 
-        <section className="mt-3 space-y-2.5 rounded-xl border border-black/5 dark:border-white/10 bg-black/[0.02] dark:bg-white/[0.02] p-3">
-          <h3 className="font-semibold text-neutral-700 dark:text-neutral-200">阶段时长</h3>
-          <DurationInputs timer={timer} />
-          <label className="flex items-center justify-between gap-3 text-xs text-neutral-700 dark:text-neutral-200">
-            <span className="shrink-0">长休间隔</span>
-            <span className="flex items-center gap-1.5">
-              <span className="text-[11px] text-neutral-500">每</span>
-              <input
-                type="number"
-                inputMode="numeric"
-                min={POMODORO_MIN_LONG_BREAK_EVERY}
-                max={POMODORO_MAX_LONG_BREAK_EVERY}
-                aria-label="长休间隔"
-                data-testid="pomodoro-long-break-every"
-                value={longBreakDraft}
-                onChange={(e) => {
-                  setLongBreakDraft(e.target.value)
-                  timer.setLongBreakEvery(e.target.value)
-                }}
-                className="w-20 rounded-lg border border-neutral-200 dark:border-neutral-700 bg-white dark:bg-neutral-900 px-2 py-1 text-right outline-none text-neutral-800 dark:text-neutral-100 focus:border-orange-500"
-              />
-              <span className="text-[11px] text-neutral-500">个番茄</span>
-            </span>
-          </label>
-          <p className="text-[11px] leading-relaxed text-neutral-500 dark:text-neutral-400">
-            时长范围 {POMODORO_MIN_MINUTES}-{POMODORO_MAX_MINUTES} 分钟。运行或暂停中修改只影响下一阶段，当前阶段不会被重置或跳变。
-          </p>
-        </section>
+          <section className="mt-3 space-y-2.5 rounded-xl border border-black/5 dark:border-white/10 bg-black/[0.02] dark:bg-white/[0.02] p-3">
+            <h3 className="font-semibold text-neutral-700 dark:text-neutral-200">阶段时长</h3>
+            <DurationInputs timer={timer} />
+            <label className="flex items-center justify-between gap-3 text-xs text-neutral-700 dark:text-neutral-200">
+              <span className="shrink-0">长休间隔</span>
+              <span className="flex items-center gap-1.5">
+                <span className="text-[11px] text-neutral-500">每</span>
+                <input
+                  type="number"
+                  inputMode="numeric"
+                  min={POMODORO_MIN_LONG_BREAK_EVERY}
+                  max={POMODORO_MAX_LONG_BREAK_EVERY}
+                  aria-label="长休间隔"
+                  data-testid="pomodoro-long-break-every"
+                  value={longBreakDraft}
+                  onChange={(e) => {
+                    setLongBreakDraft(e.target.value)
+                    timer.setLongBreakEvery(e.target.value)
+                  }}
+                  className="w-20 rounded-lg border border-neutral-200 dark:border-neutral-700 bg-white dark:bg-neutral-900 px-2 py-1 text-right outline-none text-neutral-800 dark:text-neutral-100 focus:border-orange-500"
+                />
+                <span className="text-[11px] text-neutral-500">个番茄</span>
+              </span>
+            </label>
+            <p className="text-[11px] leading-relaxed text-neutral-500 dark:text-neutral-400">
+              时长范围 {POMODORO_MIN_MINUTES}-{POMODORO_MAX_MINUTES} 分钟。运行或暂停中修改只影响下一阶段，当前阶段不会被重置或跳变。
+            </p>
+          </section>
 
-        {timer.warning && <p data-testid="pomodoro-warning" role="status" className="mt-2 text-[11px] leading-relaxed text-amber-700 dark:text-amber-400">{timer.warning}</p>}
+          {timer.warning && <p data-testid="pomodoro-warning" role="status" className="mt-2 text-[11px] leading-relaxed text-amber-700 dark:text-amber-400">{timer.warning}</p>}
+        </div>
       </div>
     </div>,
     document.body,

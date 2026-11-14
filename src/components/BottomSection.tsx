@@ -29,13 +29,11 @@ type Props = {
   onContextMenuBookmark: (bookmark: Bookmark, x: number, y: number) => void
   totpAccounts: TotpItem[]
   settings: Settings
-  cardOpacity: number
   isSortMode?: boolean
   draggingId?: string | null
   onSelectWidgetTab: (tab: WidgetTab) => void
   onAddTotp: (name: string, secret: string, issuer?: string) => void
   onDeleteTotp: (id: string) => void
-  onRecordVisit?: (link: { title: string; url: string; iconUrl?: string }) => void
 }
 
 export function BottomSection(props: Props) {
@@ -50,12 +48,11 @@ export function BottomSection(props: Props) {
           activeSubCategoryId={props.activeSubCategoryId}
           bookmarks={props.bookmarks}
           cachedIcons={props.cachedIcons}
-        failedDomains={props.failedDomains}
-        cardOpacity={props.cardOpacity}
-        settings={props.settings}
-        isSortMode={props.isSortMode}
-        draggingId={props.draggingId}
-        onSelectSubSection={props.onSelectSubSection}
+          failedDomains={props.failedDomains}
+          settings={props.settings}
+          isSortMode={props.isSortMode}
+          draggingId={props.draggingId}
+          onSelectSubSection={props.onSelectSubSection}
           onSelectSubCategory={props.onSelectSubCategory}
           onAddSubSection={props.onAddSubSection}
           onRenameSubSection={props.onRenameSubSection}
@@ -65,14 +62,12 @@ export function BottomSection(props: Props) {
           onDeleteSubCategory={props.onDeleteSubCategory}
           onOpenAddBookmark={props.onOpenAddBookmark}
           onContextMenuBookmark={props.onContextMenuBookmark}
-          onRecordVisit={props.onRecordVisit}
         />
 
         {/* Right: Widget tools (Memo, Calendar, 2FA, QR, Dev tools + cute Cat illustration) */}
         <WidgetToolsCard
           totpAccounts={props.totpAccounts}
           settings={props.settings}
-          cardOpacity={props.cardOpacity}
           onSelectWidgetTab={props.onSelectWidgetTab}
           onAddTotp={props.onAddTotp}
           onDeleteTotp={props.onDeleteTotp}

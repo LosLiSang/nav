@@ -1,5 +1,4 @@
 import { useEffect, useMemo, useState } from 'react'
-import QRCode from 'qrcode'
 import {
   Check,
   ChevronLeft,
@@ -10,16 +9,20 @@ import {
 } from 'lucide-react'
 import { generateTotp } from '../lib/totp'
 import { getCalendarDayInfo, getMonthCalendarGrid } from '../lib/calendar'
+import { ConfirmModal } from './ConfirmModal'
 import type {
   Settings,
   TotpItem,
   WidgetTab,
 } from '../types'
 
+const ACCENT_COLOR = 'var(--color-orange-500)'
+const ACCENT_SOFT_BG = 'color-mix(in srgb, var(--color-orange-500) 10%, transparent)'
+const ACCENT_RING = 'color-mix(in srgb, var(--color-orange-500) 53%, transparent)'
+
 type Props = {
   totpAccounts: TotpItem[]
   settings: Settings
-  cardOpacity: number
   onSelectWidgetTab: (tab: WidgetTab) => void
   onAddTotp: (name: string, secret: string, issuer?: string) => void
   onDeleteTotp: (id: string) => void
@@ -38,7 +41,6 @@ export function WidgetToolsCard({
       : settings.cornerRadius === 'md'
         ? 'rounded-xl'
         : 'rounded-2xl'
-  const accentColor = settings.highlightColor || '#ff6900'
 
   const [totpCodes, setTotpCodes] = useState<
     Record<string, { code: string; remainingSec: number; progress: number }>
@@ -46,6 +48,7 @@ export function WidgetToolsCard({
   const [showAddTotp, setShowAddTotp] = useState(false)
   const [newTotpName, setNewTotpName] = useState('')
   const [newTotpSecret, setNewTotpSecret] = useState('')
+  const [deletingTotp, setDeletingTotp] = useState<TotpItem | null>(null)
   const [copiedId, setCopiedId] = useState<string | null>(null)
 
   const [qrText, setQrText] = useState('https://github.com')
@@ -88,31 +91,51 @@ export function WidgetToolsCard({
 
   useEffect(() => {
     if (settings.activeWidgetTab !== 'totp' || totpAccounts.length === 0) return
-    let timer: NodeJS.Timeout
+    let alive = true
     async function updateTotp() {
       const next: Record<string, { code: string; remainingSec: number; progress: number }> = {}
       for (const item of totpAccounts) {
         const res = await generateTotp(item.secret)
         next[item.id] = res
       }
-      setTotpCodes(next)
+      if (alive) setTotpCodes(next)
     }
-    updateTotp()
-    timer = setInterval(updateTotp, 1000)
-    return () => clearInterval(timer)
+    void updateTotp()
+    const timer = setInterval(() => void updateTotp(), 1000)
+    return () => {
+      alive = false
+      clearInterval(timer)
+    }
   }, [totpAccounts, settings.activeWidgetTab])
 
   useEffect(() => {
+    if (settings.activeWidgetTab !== 'qrcode') return
     if (!qrText) {
       setQrDataUrl('')
       return
     }
-    QRCode.toDataURL(qrText, { width: 160, margin: 1 })
-      .then(setQrDataUrl)
-      .catch(() => setQrDataUrl(''))
-  }, [qrText])
+    let alive = true
+    void import('qrcode')
+      .then((mod) => {
+        const toDataURL =
+          mod.toDataURL ??
+          (mod as unknown as { default?: { toDataURL?: typeof mod.toDataURL } }).default?.toDataURL
+        if (!toDataURL) return ''
+        return toDataURL(qrText, { width: 160, margin: 1 })
+      })
+      .then((url) => {
+        if (alive) setQrDataUrl(url)
+      })
+      .catch(() => {
+        if (alive) setQrDataUrl('')
+      })
+    return () => {
+      alive = false
+    }
+  }, [qrText, settings.activeWidgetTab])
 
   useEffect(() => {
+    if (settings.activeWidgetTab !== 'tools') return
     try {
       if (devToolTab === 'base64') {
         setDevOutput(devInput ? btoa(unescape(encodeURIComponent(devInput))) : '')
@@ -128,7 +151,7 @@ export function WidgetToolsCard({
     } catch {
       setDevOutput('转换失败，请检查输入')
     }
-  }, [devInput, devToolTab])
+  }, [devInput, devToolTab, settings.activeWidgetTab])
 
   function handleCopy(text: string, id: string) {
     navigator.clipboard.writeText(text)
@@ -180,8 +203,8 @@ export function WidgetToolsCard({
             type="button"
             onClick={() => onSelectWidgetTab('calendar')}
             style={{
-              backgroundColor: (settings.activeWidgetTab === 'calendar' || settings.activeWidgetTab === 'memo') ? `${accentColor}18` : undefined,
-              color: (settings.activeWidgetTab === 'calendar' || settings.activeWidgetTab === 'memo') ? accentColor : undefined,
+              backgroundColor: (settings.activeWidgetTab === 'calendar' || settings.activeWidgetTab === 'memo') ? ACCENT_SOFT_BG : undefined,
+              color: (settings.activeWidgetTab === 'calendar' || settings.activeWidgetTab === 'memo') ? ACCENT_COLOR : undefined,
             }}
             className={`rounded-full px-2.5 py-1 text-xs font-medium transition ${
               settings.activeWidgetTab === 'calendar' || settings.activeWidgetTab === 'memo'
@@ -195,8 +218,8 @@ export function WidgetToolsCard({
             type="button"
             onClick={() => onSelectWidgetTab('totp')}
             style={{
-              backgroundColor: settings.activeWidgetTab === 'totp' ? `${accentColor}18` : undefined,
-              color: settings.activeWidgetTab === 'totp' ? accentColor : undefined,
+              backgroundColor: settings.activeWidgetTab === 'totp' ? ACCENT_SOFT_BG : undefined,
+              color: settings.activeWidgetTab === 'totp' ? ACCENT_COLOR : undefined,
             }}
             className={`rounded-full px-2.5 py-1 text-xs font-medium transition ${
               settings.activeWidgetTab === 'totp'
@@ -210,8 +233,8 @@ export function WidgetToolsCard({
             type="button"
             onClick={() => onSelectWidgetTab('qrcode')}
             style={{
-              backgroundColor: settings.activeWidgetTab === 'qrcode' ? `${accentColor}18` : undefined,
-              color: settings.activeWidgetTab === 'qrcode' ? accentColor : undefined,
+              backgroundColor: settings.activeWidgetTab === 'qrcode' ? ACCENT_SOFT_BG : undefined,
+              color: settings.activeWidgetTab === 'qrcode' ? ACCENT_COLOR : undefined,
             }}
             className={`rounded-full px-2.5 py-1 text-xs font-medium transition ${
               settings.activeWidgetTab === 'qrcode'
@@ -225,8 +248,8 @@ export function WidgetToolsCard({
             type="button"
             onClick={() => onSelectWidgetTab('tools')}
             style={{
-              backgroundColor: settings.activeWidgetTab === 'tools' ? `${accentColor}18` : undefined,
-              color: settings.activeWidgetTab === 'tools' ? accentColor : undefined,
+              backgroundColor: settings.activeWidgetTab === 'tools' ? ACCENT_SOFT_BG : undefined,
+              color: settings.activeWidgetTab === 'tools' ? ACCENT_COLOR : undefined,
             }}
             className={`rounded-full px-2.5 py-1 text-xs font-medium transition ${
               settings.activeWidgetTab === 'tools'
@@ -246,6 +269,7 @@ export function WidgetToolsCard({
                 <button
                   type="button"
                   onClick={handlePrevMonth}
+                  aria-label="上一月"
                   className="rounded p-0.5 text-neutral-400 hover:bg-neutral-100 dark:hover:bg-neutral-800 hover:text-neutral-700 dark:hover:text-neutral-200 transition"
                   title="上一月"
                 >
@@ -257,6 +281,7 @@ export function WidgetToolsCard({
                 <button
                   type="button"
                   onClick={handleNextMonth}
+                  aria-label="下一月"
                   className="rounded p-0.5 text-neutral-400 hover:bg-neutral-100 dark:hover:bg-neutral-800 hover:text-neutral-700 dark:hover:text-neutral-200 transition"
                   title="下一月"
                 >
@@ -271,7 +296,7 @@ export function WidgetToolsCard({
                   <button
                     type="button"
                     onClick={handleGoToday}
-                    style={{ color: accentColor }}
+                    style={{ color: ACCENT_COLOR }}
                     className="text-[10px] font-medium hover:underline"
                   >
                     回今天
@@ -286,8 +311,8 @@ export function WidgetToolsCard({
               <span>三</span>
               <span>四</span>
               <span>五</span>
-              <span style={{ color: accentColor }}>六</span>
-              <span style={{ color: accentColor }}>日</span>
+              <span style={{ color: ACCENT_COLOR }}>六</span>
+              <span style={{ color: ACCENT_COLOR }}>日</span>
             </div>
 
             <div className="mt-1 grid grid-cols-7 gap-0.5 text-center">
@@ -301,13 +326,13 @@ export function WidgetToolsCard({
 
                 if (isToday) {
                   bgClass = 'font-bold text-on-accent shadow-sm ring-1 ring-white/20'
-                  customStyle = { backgroundColor: accentColor }
+                  customStyle = { backgroundColor: ACCENT_COLOR }
                 } else if (isSelected) {
                   bgClass = 'font-semibold'
                   customStyle = {
-                    backgroundColor: `${accentColor}18`,
-                    color: accentColor,
-                    outline: `1.5px solid ${accentColor}88`,
+                    backgroundColor: ACCENT_SOFT_BG,
+                    color: ACCENT_COLOR,
+                    outline: `1.5px solid ${ACCENT_RING}`,
                   }
                 } else if (!dayInfo.isCurrentMonth) {
                   bgClass = 'opacity-30 hover:opacity-75 text-neutral-400 dark:text-neutral-500'
@@ -330,15 +355,11 @@ export function WidgetToolsCard({
                     <span className="text-[12px] leading-tight font-medium">{dayInfo.day}</span>
                     <span
                       style={{
-                        color: isToday
-                          ? 'rgba(255,255,255,0.85)'
-                          : isHoliday && dayInfo.isCurrentMonth
-                            ? accentColor
-                            : undefined,
+                        color: !isToday && isHoliday && dayInfo.isCurrentMonth ? ACCENT_COLOR : undefined,
                       }}
                       className={`text-[8px] leading-tight mt-0.5 scale-90 truncate max-w-[95%] ${
                         isToday
-                          ? 'text-white/85 font-medium'
+                          ? 'opacity-85 font-medium'
                           : isHoliday && dayInfo.isCurrentMonth
                             ? 'font-semibold'
                             : 'text-neutral-500 dark:text-neutral-400'
@@ -361,7 +382,7 @@ export function WidgetToolsCard({
                 <span>农历{selectedDayInfo.lunarMonthName}{selectedDayInfo.lunarDayName}</span>
                 {selectedDayInfo.holiday && (
                   <span
-                    style={{ backgroundColor: `${accentColor}18`, color: accentColor }}
+                    style={{ backgroundColor: ACCENT_SOFT_BG, color: ACCENT_COLOR }}
                     className="rounded px-1 py-0.2 text-[9.5px] font-semibold"
                   >
                     {selectedDayInfo.holiday}
@@ -383,7 +404,7 @@ export function WidgetToolsCard({
               <button
                 type="button"
                 onClick={() => setShowAddTotp(!showAddTotp)}
-                style={{ color: accentColor }}
+                style={{ color: ACCENT_COLOR }}
                 className="flex items-center gap-1 text-xs hover:underline"
               >
                 <Plus className="h-3.5 w-3.5" />
@@ -428,7 +449,7 @@ export function WidgetToolsCard({
                   </button>
                   <button
                     type="submit"
-                    style={{ backgroundColor: accentColor }}
+                    style={{ backgroundColor: ACCENT_COLOR }}
                     className="rounded-lg px-3.5 py-1 text-on-accent shadow-sm hover:opacity-90 transition"
                   >
                     保存
@@ -487,7 +508,8 @@ export function WidgetToolsCard({
 
                         <button
                           type="button"
-                          onClick={() => onDeleteTotp(acc.id)}
+                          onClick={() => setDeletingTotp(acc)}
+                          aria-label={`删除 ${acc.name}`}
                           title="删除"
                           className="rounded p-1 text-neutral-400 hover:text-red-500"
                         >
@@ -594,6 +616,21 @@ export function WidgetToolsCard({
           </div>
         )}
       </div>
+
+      <ConfirmModal
+        open={Boolean(deletingTotp)}
+        isDanger
+        title="删除 2FA 账号"
+        message={`确定删除「${deletingTotp?.name}」的动态口令密钥吗？删除后将无法恢复。`}
+        confirmText="确认删除"
+        onConfirm={() => {
+          if (deletingTotp) {
+            onDeleteTotp(deletingTotp.id)
+          }
+          setDeletingTotp(null)
+        }}
+        onCancel={() => setDeletingTotp(null)}
+      />
     </div>
   )
 }

@@ -65,6 +65,7 @@ export function TopNavbar({
   }, [city, settings?.weatherProvider, settings?.weatherApiKey, settings?.weatherCustomUrl, settings?.weatherAutoRefreshMinutes])
 
   useEffect(() => {
+    let timer: ReturnType<typeof setTimeout>
     function updateTime() {
       const now = new Date()
       const month = String(now.getMonth() + 1).padStart(2, '0')
@@ -75,10 +76,21 @@ export function TopNavbar({
       const weekDay = weekDays[now.getDay()]
       setTimeText(`${month} 月 ${day} 日 ${hours}:${minutes} ${weekDay}`)
       setCompactTimeText(`${month}/${day} ${hours}:${minutes} ${weekDay}`)
+      const msUntilNextMinute = (60 - now.getSeconds()) * 1000 - now.getMilliseconds() + 50
+      timer = setTimeout(updateTime, msUntilNextMinute)
+    }
+    const onVisibility = () => {
+      if (document.visibilityState === 'visible') {
+        clearTimeout(timer)
+        updateTime()
+      }
     }
     updateTime()
-    const timer = setInterval(updateTime, 1000)
-    return () => clearInterval(timer)
+    document.addEventListener('visibilitychange', onVisibility)
+    return () => {
+      clearTimeout(timer)
+      document.removeEventListener('visibilitychange', onVisibility)
+    }
   }, [])
 
   useEffect(() => {
@@ -87,8 +99,17 @@ export function TopNavbar({
         setShowCityPicker(false)
       }
     }
+    function handleKeyDown(e: KeyboardEvent) {
+      if (e.key === 'Escape') {
+        setShowCityPicker(false)
+      }
+    }
     document.addEventListener('mousedown', handleClickOutside)
-    return () => document.removeEventListener('mousedown', handleClickOutside)
+    document.addEventListener('keydown', handleKeyDown)
+    return () => {
+      document.removeEventListener('mousedown', handleClickOutside)
+      document.removeEventListener('keydown', handleKeyDown)
+    }
   }, [])
 
   const renderWeatherIcon = (icon?: WeatherIconType) => {
@@ -127,6 +148,7 @@ export function TopNavbar({
         <div ref={cityPickerRef} className="relative min-w-0">
           <button
             type="button"
+            aria-expanded={showCityPicker}
             onClick={() => setShowCityPicker((prev) => !prev)}
             className="flex max-w-full min-w-0 items-center gap-1 whitespace-nowrap rounded-lg px-1.5 py-1 transition hover:bg-neutral-100 dark:hover:bg-neutral-800 text-neutral-700 dark:text-neutral-200 font-medium cursor-pointer"
             title={`点击切换城市或刷新天气 (数据源: ${weatherInfo?.source || (loadingWeather ? '正在获取' : '未连接')})`}
@@ -150,7 +172,7 @@ export function TopNavbar({
 
           {/* City Picker Dropdown */}
           {showCityPicker && (
-            <div className="fixed left-3 right-3 top-12 z-50 w-auto sm:absolute sm:left-0 sm:right-auto sm:top-7 sm:w-64 rounded-2xl border border-neutral-100 dark:border-neutral-800 bg-white dark:bg-[#18181b] p-3.5 text-xs shadow-2xl backdrop-blur-md animate-in fade-in zoom-in-95 duration-100">
+            <div className="nav-dialog fixed left-3 right-3 top-12 z-50 w-auto sm:absolute sm:left-0 sm:right-auto sm:top-7 sm:w-72 rounded-2xl border border-neutral-100 dark:border-neutral-800 bg-white dark:bg-[#18181b] p-3.5 text-xs shadow-2xl backdrop-blur-md animate-in fade-in zoom-in-95 duration-100">
               <div className="flex items-center justify-between pb-2 border-b border-neutral-100 dark:border-neutral-800 font-medium text-neutral-800 dark:text-neutral-200">
                 <span className="flex items-center gap-1.5">
                   <MapPin className="h-3.5 w-3.5 text-orange-500" />
@@ -168,6 +190,7 @@ export function TopNavbar({
                   </button>
                   <button
                     type="button"
+                    aria-label="关闭城市选择"
                     onClick={() => setShowCityPicker(false)}
                     className="p-1 rounded text-neutral-400 dark:text-neutral-500 hover:text-neutral-700 dark:hover:text-neutral-200 hover:bg-neutral-100 dark:hover:bg-neutral-800 transition cursor-pointer"
                   >
@@ -212,27 +235,36 @@ export function TopNavbar({
               </div>
 
               <div className="mt-3 pt-2 border-t border-neutral-100 dark:border-neutral-800">
-                <div className="flex items-center gap-1.5">
+                <form
+                  className="flex items-center gap-1.5"
+                  onSubmit={(e) => {
+                    e.preventDefault()
+                    if (customCityInput.trim()) {
+                      onUpdateCity?.(customCityInput.trim())
+                      setCustomCityInput('')
+                      setShowCityPicker(false)
+                    }
+                  }}
+                >
                   <input
                     value={customCityInput}
                     onChange={(e) => setCustomCityInput(e.target.value)}
-                    placeholder="输入其他城市..."
-                    className="flex-1 rounded-lg border border-neutral-200 dark:border-neutral-700 bg-white dark:bg-neutral-900 px-2.5 py-1 text-xs outline-none focus:border-orange-500 text-neutral-800 dark:text-neutral-200"
-                  />
-                  <button
-                    type="button"
-                    onClick={() => {
-                      if (customCityInput.trim()) {
-                        onUpdateCity?.(customCityInput.trim())
-                        setCustomCityInput('')
-                        setShowCityPicker(false)
+                    onKeyDown={(e) => {
+                      if (e.nativeEvent.isComposing && e.key === 'Enter') {
+                        e.preventDefault()
                       }
                     }}
-                    className="rounded-lg bg-orange-500 px-3 py-1 text-xs text-on-accent"
+                    placeholder="输入其他城市..."
+                    className="min-w-0 flex-1 rounded-lg border border-neutral-200 dark:border-neutral-700 bg-white dark:bg-neutral-900 px-2.5 py-1.5 text-xs outline-none focus:border-orange-500 text-neutral-800 dark:text-neutral-200"
+                  />
+                  <button
+                    type="submit"
+                    disabled={!customCityInput.trim()}
+                    className="shrink-0 whitespace-nowrap cursor-pointer rounded-lg bg-orange-500 px-3 py-1.5 text-xs font-medium text-on-accent transition hover:bg-orange-600 disabled:opacity-50"
                   >
                     确认
                   </button>
-                </div>
+                </form>
               </div>
 
               <div className="mt-2.5 pt-2 border-t border-neutral-100 dark:border-neutral-800 flex items-center justify-between">
@@ -265,10 +297,12 @@ export function TopNavbar({
           <span>设置</span>
         </button>
 
-        <div
+        <button
+          type="button"
           onClick={onOpenProfile}
+          aria-label="个人中心与数据管理"
           title="个人中心与数据管理"
-          className="relative shrink-0 cursor-pointer transition hover:scale-105"
+          className="relative shrink-0 cursor-pointer rounded-full transition hover:scale-105"
         >
           <img
             src={avatarUrl || 'https://api.dicebear.com/7.x/bottts/svg?seed=star&backgroundColor=ffd5dc'}
@@ -278,7 +312,7 @@ export function TopNavbar({
           <span className="absolute -bottom-0.5 -right-0.5 flex h-3 w-3 items-center justify-center rounded-full bg-amber-400 text-[8px] text-white">
             ★
           </span>
-        </div>
+        </button>
       </div>
     </header>
   )

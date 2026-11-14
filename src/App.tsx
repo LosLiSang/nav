@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState, type CSSProperties } from 'react'
+import { lazy, Suspense, useEffect, useMemo, useRef, useState, type ComponentType, type CSSProperties } from 'react'
 import {
   closestCenter,
   pointerWithin,
@@ -11,26 +11,58 @@ import {
   type DragEndEvent,
   type DragStartEvent,
 } from '@dnd-kit/core'
+import { useShallow } from 'zustand/react/shallow'
 import { SEARCH_ENGINES } from './lib/defaults'
 import { faviconFor, hostnameOf } from './lib/utils'
 import { resolveContentWidth } from './lib/contentWidth'
 import { useNavStore } from './store/useNavStore'
 import type { Bookmark } from './types'
 
-import { BookmarkDialog } from './components/BookmarkDialog'
-import { BookmarkContextMenu } from './components/BookmarkContextMenu'
 import { BottomSection } from './components/BottomSection'
 import { ConfirmModal } from './components/ConfirmModal'
 import { FloatingDock } from './components/FloatingDock'
-import { IconPickerModal } from './components/IconPickerModal'
-import { IconCacheModal } from './components/IconCacheModal'
 import { MainCategoryCard } from './components/MainCategoryCard'
 import { RightSidebar } from './components/RightSidebar'
 import { SearchBar, type SearchBarHandle } from './components/SearchBar'
-import { SettingsPanel, type TabType } from './components/SettingsPanel'
+import type { TabType } from './components/SettingsPanel'
 import { getSubIcon } from './components/SubCategorySection'
 import { TopNavbar } from './components/TopNavbar'
 import { DEFAULT_ACCENT, accentInk } from './lib/accent'
+
+function createLazySlot<P extends object>(loader: () => Promise<ComponentType<P>>) {
+  let Resolved: ComponentType<P> | null = null
+  const load = () =>
+    loader().then((comp) => {
+      Resolved = comp
+      return { default: comp }
+    })
+  const LazyComp = lazy(load)
+  const Slot = (props: P) =>
+    Resolved ? (
+      <Resolved {...props} />
+    ) : (
+      <Suspense fallback={null}>
+        <LazyComp {...props} />
+      </Suspense>
+    )
+  return { Slot, preload: load }
+}
+
+const BookmarkDialogSlot = createLazySlot(() =>
+  import('./components/BookmarkDialog').then((m) => m.BookmarkDialog),
+)
+const BookmarkContextMenuSlot = createLazySlot(() =>
+  import('./components/BookmarkContextMenu').then((m) => m.BookmarkContextMenu),
+)
+const IconPickerModalSlot = createLazySlot(() =>
+  import('./components/IconPickerModal').then((m) => m.IconPickerModal),
+)
+const IconCacheModalSlot = createLazySlot(() =>
+  import('./components/IconCacheModal').then((m) => m.IconCacheModal),
+)
+const SettingsPanelSlot = createLazySlot(() =>
+  import('./components/SettingsPanel').then((m) => m.SettingsPanel),
+)
 
 
 const customCollisionDetection: CollisionDetection = (args) => {
@@ -149,7 +181,61 @@ export default function App() {
     exportBackup,
     importBackup,
     resetToDefaults,
-  } = useNavStore()
+  } = useNavStore(
+    useShallow((s) => ({
+      ready: s.ready,
+      categories: s.categories,
+      subSections: s.subSections,
+      subCategories: s.subCategories,
+      bookmarks: s.bookmarks,
+      memos: s.memos,
+      totpAccounts: s.totpAccounts,
+      scratchpadContent: s.scratchpadContent,
+      settings: s.settings,
+      searchQuery: s.searchQuery,
+      cachedIcons: s.cachedIcons,
+      failedDomains: s.failedDomains,
+      initialize: s.initialize,
+      setActiveCategory: s.setActiveCategory,
+      setActiveSearchEngine: s.setActiveSearchEngine,
+      setActiveSubSection: s.setActiveSubSection,
+      setActiveSubCategory: s.setActiveSubCategory,
+      setActiveWidgetTab: s.setActiveWidgetTab,
+      setSearchQuery: s.setSearchQuery,
+      updateSettings: s.updateSettings,
+      toggleSortMode: s.toggleSortMode,
+      toggleFavorite: s.toggleFavorite,
+      addCategory: s.addCategory,
+      updateCategory: s.updateCategory,
+      deleteCategory: s.deleteCategory,
+      reorderCategories: s.reorderCategories,
+      addSubSection: s.addSubSection,
+      renameSubSection: s.renameSubSection,
+      deleteSubSection: s.deleteSubSection,
+      reorderSubSections: s.reorderSubSections,
+      addSubCategory: s.addSubCategory,
+      renameSubCategory: s.renameSubCategory,
+      deleteSubCategory: s.deleteSubCategory,
+      reorderSubCategories: s.reorderSubCategories,
+      addBookmark: s.addBookmark,
+      updateBookmark: s.updateBookmark,
+      deleteBookmark: s.deleteBookmark,
+      reorderBookmark: s.reorderBookmark,
+      moveBookmarkToCategory: s.moveBookmarkToCategory,
+      moveBookmarkToSubCategory: s.moveBookmarkToSubCategory,
+      addMemo: s.addMemo,
+      updateMemo: s.updateMemo,
+      toggleMemo: s.toggleMemo,
+      deleteMemo: s.deleteMemo,
+      addTotpAccount: s.addTotpAccount,
+      deleteTotpAccount: s.deleteTotpAccount,
+      saveScratchpad: s.saveScratchpad,
+      refreshIcon: s.refreshIcon,
+      exportBackup: s.exportBackup,
+      importBackup: s.importBackup,
+      resetToDefaults: s.resetToDefaults,
+    })),
+  )
 
   const searchBarRef = useRef<SearchBarHandle>(null)
   const [dialogOpen, setDialogOpen] = useState(false)
@@ -221,9 +307,47 @@ export default function App() {
     document.documentElement.dataset.radius = dialogRadius
   }, [dialogRadius])
 
+  useEffect(() => {
+    if (settings.showRightSidebar === false) return
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (
+        !e.repeat &&
+        e.altKey &&
+        !e.ctrlKey &&
+        !e.metaKey &&
+        !e.shiftKey &&
+        (e.code === 'Backslash' || e.key === '\\')
+      ) {
+        e.preventDefault()
+        void updateSettings({
+          rightSidebarCollapsed: !settings.rightSidebarCollapsed,
+        })
+      }
+    }
+    window.addEventListener('keydown', handleKeyDown)
+    return () => window.removeEventListener('keydown', handleKeyDown)
+  }, [settings.rightSidebarCollapsed, settings.showRightSidebar, updateSettings])
+
+  useEffect(() => {
+    // 首屏后依次预加载常用弹窗（先轻量 BookmarkDialog，再 SettingsPanel），既保持分包又能消除首次点击异步闪烁
+    const timer = window.setTimeout(() => {
+      void BookmarkDialogSlot.preload().then(() => {
+        void SettingsPanelSlot.preload()
+      })
+    }, 250)
+    return () => window.clearTimeout(timer)
+  }, [])
+
   // Bookmarks for active main category (filtered by query if any)
   const activeMainBookmarks = useMemo(() => {
     const q = settings.searchFilterBookmarks === false ? '' : searchQuery.trim().toLowerCase()
+
+    if (q) {
+      return bookmarks.filter(
+        (b) =>
+          b.title.toLowerCase().includes(q) || b.url.toLowerCase().includes(q),
+      )
+    }
 
     // ⭐ Special category: 'cat-fav' (Favorites)
     const inCat =
@@ -231,14 +355,7 @@ export default function App() {
         ? bookmarks.filter((b) => b.isFavorite)
         : bookmarks.filter((b) => b.categoryId === settings.activeCategoryId)
 
-    const sorted = [...inCat].sort((a, b) => a.order - b.order)
-
-    if (!q) return sorted
-
-    return bookmarks.filter(
-      (b) =>
-        b.title.toLowerCase().includes(q) || b.url.toLowerCase().includes(q),
-    )
+    return [...inCat].sort((a, b) => a.order - b.order)
   }, [bookmarks, settings.activeCategoryId, settings.searchFilterBookmarks, searchQuery])
 
   const draggingBookmark = draggingId
@@ -420,7 +537,6 @@ export default function App() {
             bookmarks={activeMainBookmarks}
             isSortMode={settings.isSortMode}
             draggingId={draggingId}
-            cardOpacity={settings.cardOpacity}
             settings={settings}
             cachedIcons={cachedIcons}
             failedDomains={failedDomains}
@@ -449,7 +565,6 @@ export default function App() {
             bookmarks={bookmarks}
             cachedIcons={cachedIcons}
             failedDomains={failedDomains}
-            cardOpacity={settings.cardOpacity}
             settings={settings}
             isSortMode={settings.isSortMode}
             draggingId={draggingId}
@@ -478,7 +593,6 @@ export default function App() {
             <RightSidebar
               scratchpadContent={scratchpadContent}
               memos={memos}
-              cardOpacity={settings.cardOpacity}
               settings={settings}
               collapsed={settings.rightSidebarCollapsed}
               activeTab={rightSidebarTab}
@@ -528,7 +642,11 @@ export default function App() {
          {draggingBookmark && (
             <div className="flex h-9 w-44 cursor-grabbing items-center gap-2 rounded-lg border border-blue-400 dark:border-blue-500 bg-white/95 dark:bg-[#18181b]/95 px-3 text-xs shadow-2xl backdrop-blur-md">
              <img
-               src={faviconFor(draggingBookmark.url, draggingBookmark.iconUrl)}
+               src={
+                 draggingBookmark.iconUrl?.trim()
+                   ? faviconFor(draggingBookmark.url, draggingBookmark.iconUrl)
+                   : (cachedIcons[hostnameOf(draggingBookmark.url)] || faviconFor(draggingBookmark.url))
+               }
                alt=""
                className="h-4 w-4 rounded object-contain"
              />
@@ -567,7 +685,7 @@ export default function App() {
 
         {/* Right-click Context Menu */}
         {contextMenu && (
-          <BookmarkContextMenu
+          <BookmarkContextMenuSlot.Slot
             bookmark={contextMenu.bookmark}
             x={contextMenu.x}
             y={contextMenu.y}
@@ -585,9 +703,9 @@ export default function App() {
             onToggleFavorite={(id) => {
               void toggleFavorite(id)
             }}
-            onRefreshIcon={(b) => {
+            onRefreshIcon={async (b) => {
               if (b.iconUrl) {
-                void updateBookmark(b.id, { iconUrl: undefined })
+                await updateBookmark(b.id, { iconUrl: undefined })
               }
               void refreshIcon(hostnameOf(b.url), b.url)
             }}
@@ -596,12 +714,13 @@ export default function App() {
 
         {/* Direct Icon Picker Modal */}
         {iconPickerBookmark && (
-          <IconPickerModal
+          <IconPickerModalSlot.Slot
             currentIconUrl={iconPickerBookmark.iconUrl}
-            onSelectIcon={(url) => {
-              void updateBookmark(iconPickerBookmark.id, { iconUrl: url || undefined })
+            onSelectIcon={async (url) => {
+              const target = iconPickerBookmark
+              await updateBookmark(target.id, { iconUrl: url || undefined })
               if (!url) {
-                void refreshIcon(hostnameOf(iconPickerBookmark.url), iconPickerBookmark.url)
+                void refreshIcon(hostnameOf(target.url), target.url)
               }
               setIconPickerBookmark(null)
             }}
@@ -611,7 +730,7 @@ export default function App() {
 
         {/* Add / Edit Bookmark Modal */}
         {dialogOpen && (
-          <BookmarkDialog
+          <BookmarkDialogSlot.Slot
             bookmark={editingBookmark}
             categories={categories}
             subCategories={subCategories}
@@ -633,13 +752,13 @@ export default function App() {
 
         {/* Settings Panel Modal */}
         {settingsOpen && (
-          <SettingsPanel
+          <SettingsPanelSlot.Slot
             settings={settings}
-              initialTab={settingsTab}
-              onClose={() => {
-                setSettingsOpen(false)
-                setSettingsTab('appearance')
-              }}
+            initialTab={settingsTab}
+            onClose={() => {
+              setSettingsOpen(false)
+              setSettingsTab('appearance')
+            }}
             onChange={updateSettings}
             onOpenIconCache={() => setIconCacheOpen(true)}
             onExportBackup={exportBackup}
@@ -651,8 +770,11 @@ export default function App() {
         )}
 
         {iconCacheOpen && (
-        <IconCacheModal currentPageBookmarks={activeMainBookmarks} onClose={() => setIconCacheOpen(false)} />
-      )}
+          <IconCacheModalSlot.Slot
+            currentPageBookmarks={activeMainBookmarks}
+            onClose={() => setIconCacheOpen(false)}
+          />
+        )}
 
       {/* Delete Bookmark Confirm Modal */}
         <ConfirmModal
