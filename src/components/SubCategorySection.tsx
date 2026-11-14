@@ -29,16 +29,14 @@ import {
   Trash2,
   Wrench,
 } from 'lucide-react'
-import {
-  hostnameOf,
-  resolveTextColor,
-  scrollActiveChild,
-} from '../lib/utils'
+import { hostnameOf, resolveTextColor, scrollActiveChild } from '../lib/utils'
 import { useBookmarkIcon } from '../lib/useBookmarkIcon'
 import { useLongPress } from '../lib/useLongPress'
 import { bookmarkGridTemplate } from '../lib/bookmarkGrid'
 import { getBrandIcon } from '../lib/brandIcons'
+import { shouldProbeBookmark, useProbeBookmarks } from '../lib/reachability'
 import { ConfirmModal } from './ConfirmModal'
+import { ReachabilityDot } from './ReachabilityDot'
 import type {
   Bookmark,
   Settings,
@@ -274,6 +272,7 @@ function SubBookmarkItem({
   settings,
   cachedIcon,
   isFailedDomain,
+  showReachability,
   onContextMenu,
 }: {
   bookmark: Bookmark
@@ -281,6 +280,7 @@ function SubBookmarkItem({
   settings: Settings
   cachedIcon?: string
   isFailedDomain?: boolean
+  showReachability?: boolean
   onContextMenu: (x: number, y: number) => void
 }) {
   const { attributes, listeners, setNodeRef, transform, transition, isDragging } = useSortable({
@@ -346,20 +346,25 @@ function SubBookmarkItem({
           : 'cursor-pointer hover:bg-neutral-100/80 dark:hover:bg-neutral-800/80'
       }`}
     >
-      {settings.showBookmarkIcon !== false && (
-        hasIcon ? (
-          <img
-            src={effectiveIconUrl}
-            alt=""
-            draggable={false}
-            referrerPolicy="no-referrer"
-            onError={onIconError}
-            className={`h-4.5 w-4.5 flex-shrink-0 object-contain pointer-events-none select-none ${shapeClass}`}
-            loading="lazy"
-          />
-        ) : (
-          <div className="pointer-events-none select-none flex-shrink-0 flex items-center justify-center">{brandIcon}</div>
-        )
+     {settings.showBookmarkIcon !== false ? (
+        <div className="relative flex-shrink-0 flex items-center justify-center">
+          {hasIcon ? (
+            <img
+              src={effectiveIconUrl}
+              alt=""
+              draggable={false}
+              referrerPolicy="no-referrer"
+              onError={onIconError}
+              className={`h-4.5 w-4.5 object-contain pointer-events-none select-none ${shapeClass}`}
+              loading="lazy"
+            />
+          ) : (
+            <div className="pointer-events-none select-none flex items-center justify-center">{brandIcon}</div>
+          )}
+          {showReachability && <ReachabilityDot url={bookmark.url} overlay />}
+        </div>
+      ) : (
+        showReachability && <ReachabilityDot url={bookmark.url} />
       )}
 
       <span
@@ -515,6 +520,21 @@ export function SubCategorySection({
     () => bookmarks.filter((b) => b.subCategoryId === effectiveSubCatId).sort((a, b) => a.order - b.order),
     [bookmarks, effectiveSubCatId],
   )
+
+  const currentGroupNames = useMemo(
+    () => `${currentSection?.name ?? ''} ${effectiveSubCat?.name ?? ''}`.trim(),
+    [currentSection?.name, effectiveSubCat?.name],
+  )
+
+  const reachabilityEnabled = settings.enableReachabilityCheck !== false && !isSortMode
+  const probedUrls = useMemo(
+    () =>
+      reachabilityEnabled
+        ? currentSubBookmarks.filter((b) => shouldProbeBookmark(b, currentGroupNames)).map((b) => b.url)
+        : [],
+    [currentGroupNames, currentSubBookmarks, reachabilityEnabled],
+  )
+  useProbeBookmarks(probedUrls, reachabilityEnabled)
 
   return (
     <div
@@ -729,6 +749,7 @@ export function SubCategorySection({
                     settings={settings}
                     cachedIcon={cachedIcons?.[hostnameOf(bookmark.url)]}
                     isFailedDomain={failedDomains?.[hostnameOf(bookmark.url)]}
+                    showReachability={reachabilityEnabled && shouldProbeBookmark(bookmark, currentGroupNames)}
                     onContextMenu={(x, y) => onContextMenuBookmark(bookmark, x, y)}
                   />
                 ))}

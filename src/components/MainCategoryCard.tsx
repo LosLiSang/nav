@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import {
   SortableContext,
@@ -25,9 +25,11 @@ import { bookmarkGridTemplate } from '../lib/bookmarkGrid'
 import { useBookmarkIcon } from '../lib/useBookmarkIcon'
 import { useLongPress } from '../lib/useLongPress'
 import { getBrandIcon } from '../lib/brandIcons'
+import { shouldProbeBookmark, useProbeBookmarks } from '../lib/reachability'
 import { ContentWidthControl } from './ContentWidthControl'
 import { DEFAULT_CONTENT_WIDTH } from '../lib/contentWidth'
 import { ConfirmModal } from './ConfirmModal'
+import { ReachabilityDot } from './ReachabilityDot'
 import type { Bookmark, Category, Settings } from '../types'
 
 type Props = {
@@ -182,6 +184,7 @@ function BookmarkCardItem({
   settings,
   cachedIcon,
   isFailedDomain,
+  showReachability,
   onContextMenu,
 }: {
   bookmark: Bookmark
@@ -189,6 +192,7 @@ function BookmarkCardItem({
   settings: Settings
   cachedIcon?: string
   isFailedDomain?: boolean
+  showReachability?: boolean
   onContextMenu: (x: number, y: number) => void
 }) {
   const { attributes, listeners, setNodeRef, transform, transition, isDragging } = useSortable({
@@ -256,20 +260,25 @@ function BookmarkCardItem({
           : 'cursor-pointer hover:bg-neutral-100/80 dark:hover:bg-neutral-800/80'
      }`}
    >
-     {settings.showBookmarkIcon !== false && (
-        hasIcon ? (
-          <img
-            src={effectiveIconUrl}
-            alt=""
-            draggable={false}
-            referrerPolicy="no-referrer"
-            onError={onIconError}
-            className={`h-4.5 w-4.5 flex-shrink-0 object-contain pointer-events-none select-none ${shapeClass}`}
-            loading="lazy"
-          />
-        ) : (
-          <div className="pointer-events-none select-none flex-shrink-0 flex items-center justify-center">{brandIcon}</div>
-        )
+     {settings.showBookmarkIcon !== false ? (
+        <div className="relative flex-shrink-0 flex items-center justify-center">
+          {hasIcon ? (
+            <img
+              src={effectiveIconUrl}
+              alt=""
+              draggable={false}
+              referrerPolicy="no-referrer"
+              onError={onIconError}
+              className={`h-4.5 w-4.5 object-contain pointer-events-none select-none ${shapeClass}`}
+              loading="lazy"
+            />
+          ) : (
+            <div className="pointer-events-none select-none flex items-center justify-center">{brandIcon}</div>
+          )}
+          {showReachability && <ReachabilityDot url={bookmark.url} overlay />}
+        </div>
+      ) : (
+        showReachability && <ReachabilityDot url={bookmark.url} />
       )}
 
       <span
@@ -333,6 +342,22 @@ export function MainCategoryCard({
     mq.addEventListener('change', onChange)
     return () => mq.removeEventListener('change', onChange)
   }, [])
+
+  const categoryNameById = useMemo(
+    () => new Map(categories.map((c) => [c.id, c.name])),
+    [categories],
+  )
+  const reachabilityEnabled = settings.enableReachabilityCheck !== false && !isSortMode
+  const probedUrls = useMemo(
+    () =>
+      reachabilityEnabled
+        ? bookmarks
+            .filter((b) => shouldProbeBookmark(b, b.categoryId ? categoryNameById.get(b.categoryId) : undefined))
+            .map((b) => b.url)
+        : [],
+    [bookmarks, categoryNameById, reachabilityEnabled],
+  )
+  useProbeBookmarks(probedUrls, reachabilityEnabled)
 
   // 分类较多时支持鼠标滚轮横向滚动
   useEffect(() => {
@@ -799,6 +824,10 @@ export function MainCategoryCard({
                   settings={settings}
                   cachedIcon={cachedIcons?.[hostnameOf(bookmark.url)]}
                   isFailedDomain={failedDomains?.[hostnameOf(bookmark.url)]}
+                  showReachability={
+                    reachabilityEnabled &&
+                    shouldProbeBookmark(bookmark, bookmark.categoryId ? categoryNameById.get(bookmark.categoryId) : undefined)
+                  }
                   onContextMenu={(x, y) => onContextMenuBookmark(bookmark, x, y)}
                 />
               ))}

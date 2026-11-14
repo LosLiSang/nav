@@ -1,4 +1,5 @@
 export type CornerRadius = 'none' | 'md' | 'xl'
+export type ThemeMode = 'light' | 'dark' | 'system'
 export type IconShape = 'square' | 'rounded' | 'circle'
 export type FallbackIconMode = 'letter' | 'globe' | 'bookmark' | 'custom'
 export type WeatherProvider = 'open-meteo' | 'amap' | 'qweather' | 'wttr' | 'custom'
@@ -50,6 +51,8 @@ export type Bookmark = {
   iconUrl?: string
   note?: string
   isPrivate?: boolean
+  /** 连通性状态灯覆盖：true=始终探测，false=不探测，undefined=按内网/服务器/GPU/VPN规则自动识别 */
+  checkStatus?: boolean
   order: number
   isFavorite?: boolean
   createdAt: number
@@ -146,7 +149,11 @@ export type Settings = {
   weatherCustomFieldPath?: string
   weatherCustomTempPath?: string
   weatherAutoRefreshMinutes?: number
-  themeMode?: 'light' | 'dark'
+  themeMode?: ThemeMode
+  /** 极简禅模式（壁纸时钟页） */
+  zenMode?: boolean
+  /** 自动为内网/服务器/GPU/VPN 书签探测连通性状态灯（默认开启） */
+  enableReachabilityCheck?: boolean
   fallbackIconMode?: FallbackIconMode
   defaultPlaceholderIconUrl?: string
   showRightSidebar?: boolean

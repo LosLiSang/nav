@@ -8,7 +8,11 @@ import {
   CloudRain,
   CloudSnow,
   CloudSun,
+  LayoutGrid,
   MapPin,
+  Maximize2,
+  Monitor,
+  Moon,
   RefreshCw,
   Settings,
   SlidersHorizontal,
@@ -22,9 +26,13 @@ type Props = {
   avatarUrl?: string
   city?: string
   settings?: SettingsType
+  isDark?: boolean
+  zenMode?: boolean
   onUpdateCity?: (city: string) => void
   onOpenSettings: (tab?: 'weather') => void
   onOpenProfile: () => void
+  onToggleZenMode?: () => void
+  onCycleThemeMode?: () => void
 }
 
 const POPULAR_CITIES = ['杭州', '北京', '上海', '广州', '深圳', '成都', '武汉', '南京', '西安', '重庆']
@@ -33,9 +41,13 @@ export function TopNavbar({
   avatarUrl,
   city = '杭州',
   settings,
+  isDark = false,
+  zenMode = false,
   onUpdateCity,
   onOpenSettings,
   onOpenProfile,
+  onToggleZenMode,
+  onCycleThemeMode,
 }: Props) {
   const [timeText, setTimeText] = useState('')
   const [compactTimeText, setCompactTimeText] = useState('')
@@ -132,8 +144,22 @@ export function TopNavbar({
     }
   }
 
+  const themeMode = settings?.themeMode ?? 'light'
+  const themeTitle =
+    themeMode === 'dark'
+      ? '外观：深色（点击切换为跟随系统）'
+      : themeMode === 'system'
+        ? `外观：跟随系统（当前${isDark ? '深色' : '浅色'}，点击切换为浅色）`
+        : '外观：浅色（点击切换为深色）'
+
   return (
-    <header className="sticky top-0 z-40 flex h-11 w-full items-center justify-between gap-2 border-b border-black/5 dark:border-white/10 bg-white/95 dark:bg-[#18181b]/90 px-2.5 sm:px-4 text-[13px] shadow-[0_1px_3px_rgba(0,0,0,0.04)] backdrop-blur-md">
+    <header
+      className={`sticky top-0 z-40 flex h-11 w-full items-center justify-between gap-2 px-2.5 sm:px-4 text-[13px] transition-colors ${
+        zenMode
+          ? 'border-b border-transparent bg-white/55 dark:bg-black/30 shadow-none backdrop-blur-sm hover:bg-white/90 dark:hover:bg-[#18181b]/90'
+          : 'border-b border-black/5 dark:border-white/10 bg-white/95 dark:bg-[#18181b]/90 shadow-[0_1px_3px_rgba(0,0,0,0.04)] backdrop-blur-md'
+      }`}
+    >
       {/* Left: Date | Weather | City (Always visible) */}
       <div className="flex min-w-0 flex-1 items-center gap-1.5 sm:gap-3 text-xs text-neutral-600 dark:text-neutral-300">
         <div className="flex shrink-0 items-center gap-1.5 whitespace-nowrap tabular-nums font-medium text-neutral-700 dark:text-neutral-200">
@@ -285,16 +311,53 @@ export function TopNavbar({
         </div>
       </div>
 
-      {/* Right side: Settings button + profile avatar */}
+      {/* Right side: Zen mode + Theme switcher + Settings button + profile avatar */}
       <div className="flex shrink-0 items-center gap-1.5 sm:gap-2">
+        <button
+          type="button"
+          data-testid="zen-mode-toggle"
+          onClick={onToggleZenMode}
+          aria-label={zenMode ? '退出禅模式，展开全部书签' : '进入禅模式（极简壁纸时钟页）'}
+          title={zenMode ? '退出禅模式（显示全部书签）' : '禅模式（极简壁纸时钟页 · 可双击空白处切换）'}
+          className={`flex shrink-0 items-center gap-1 whitespace-nowrap rounded border px-2 py-1 text-xs shadow-sm transition ${
+            zenMode
+              ? 'border-[var(--accent)]/60 bg-[var(--accent)]/15 text-[var(--accent)] hover:bg-[var(--accent)]/25'
+              : 'border-neutral-200/90 dark:border-neutral-700 bg-white dark:bg-neutral-800 text-neutral-700 dark:text-neutral-200 hover:bg-neutral-50 dark:hover:bg-neutral-700'
+          }`}
+        >
+          {zenMode ? (
+            <LayoutGrid className="h-3.5 w-3.5 shrink-0" />
+          ) : (
+            <Maximize2 className="h-3.5 w-3.5 shrink-0" />
+          )}
+          <span className="hidden md:inline">{zenMode ? '书签' : '极简'}</span>
+        </button>
+
+        <button
+          type="button"
+          data-testid="theme-mode-toggle"
+          onClick={onCycleThemeMode}
+          aria-label={themeTitle}
+          title={themeTitle}
+          className="flex h-7 w-7 shrink-0 items-center justify-center rounded border border-neutral-200/90 dark:border-neutral-700 bg-white dark:bg-neutral-800 text-neutral-700 dark:text-neutral-200 shadow-sm transition hover:bg-neutral-50 dark:hover:bg-neutral-700"
+        >
+          {themeMode === 'system' ? (
+            <Monitor className="h-3.5 w-3.5 shrink-0" />
+          ) : themeMode === 'dark' ? (
+            <Moon className="h-3.5 w-3.5 shrink-0" />
+          ) : (
+            <Sun className="h-3.5 w-3.5 shrink-0" />
+          )}
+        </button>
+
         <button
           type="button"
           onClick={() => onOpenSettings()}
           className="flex shrink-0 items-center gap-1 whitespace-nowrap rounded border border-neutral-200/90 dark:border-neutral-700 bg-white dark:bg-neutral-800 px-2 sm:px-2.5 py-1 text-xs text-neutral-700 dark:text-neutral-200 shadow-sm transition hover:bg-neutral-50 dark:hover:bg-neutral-700"
           title="全局界面与壁纸设置"
         >
-          <Settings className="h-3 w-3 shrink-0" />
-          <span>设置</span>
+          <Settings className="h-3.5 w-3.5 shrink-0" />
+          <span className="hidden sm:inline">设置</span>
         </button>
 
         <button

@@ -1,30 +1,34 @@
 import { useEffect, useRef } from 'react'
 import { createPortal } from 'react-dom'
-import { Edit2, Image as ImageIcon, RotateCcw, Star, Trash2 } from 'lucide-react'
+import { Activity, Edit2, Image as ImageIcon, RotateCcw, Star, Trash2 } from 'lucide-react'
 import type { Bookmark } from '../types'
 
 type Props = {
   bookmark: Bookmark | null
   x: number
   y: number
+  isProbed?: boolean
   onClose: () => void
   onEdit: (bookmark: Bookmark) => void
   onDelete: (bookmarkId: string) => void
   onToggleFavorite?: (bookmarkId: string) => void
   onRefreshIcon?: (bookmark: Bookmark) => void
   onChangeIcon?: (bookmark: Bookmark) => void
+  onToggleCheckStatus?: (bookmark: Bookmark, nextChecked: boolean) => void
 }
 
 export function BookmarkContextMenu({
   bookmark,
   x,
   y,
+  isProbed = false,
   onClose,
   onEdit,
   onDelete,
   onToggleFavorite,
   onRefreshIcon,
   onChangeIcon,
+  onToggleCheckStatus,
 }: Props) {
   const menuRef = useRef<HTMLDivElement>(null)
 
@@ -56,7 +60,7 @@ export function BookmarkContextMenu({
   if (!bookmark) return null
 
   const adjustedX = Math.max(8, Math.min(x, window.innerWidth - 156))
-  const adjustedY = Math.max(8, Math.min(y, window.innerHeight - 188))
+  const adjustedY = Math.max(8, Math.min(y, window.innerHeight - 224))
 
   return createPortal(
     <div
@@ -108,6 +112,20 @@ export function BookmarkContextMenu({
             }`}
           />
           <span>{bookmark.isFavorite ? '取消收藏' : '设为收藏'}</span>
+        </button>
+      )}
+
+      {onToggleCheckStatus && (
+        <button
+          type="button"
+          onClick={() => {
+            onToggleCheckStatus(bookmark, !isProbed)
+            onClose()
+          }}
+          className="flex items-center gap-2 rounded-xl px-2.5 py-1.5 text-left text-neutral-700 dark:text-neutral-200 transition hover:bg-neutral-100 dark:hover:bg-neutral-800 hover:text-neutral-900 dark:hover:text-white"
+        >
+          <Activity className={`h-3.5 w-3.5 ${isProbed ? 'text-emerald-500' : 'text-neutral-500'}`} />
+          <span>{isProbed ? '关闭状态灯' : '开启状态灯'}</span>
         </button>
       )}
 

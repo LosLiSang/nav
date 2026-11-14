@@ -7,9 +7,12 @@ import {
   Wrench,
 } from 'lucide-react'
 
+import type { ThemeMode } from '../types'
+
 type Props = {
   isSortMode: boolean
-  themeMode?: 'light' | 'dark'
+  isDark?: boolean
+  themeMode?: ThemeMode
   onToggleSortMode: () => void
   onToggleTheme: () => void
   onOpenMemo: () => void
@@ -18,6 +21,7 @@ type Props = {
 
 export function FloatingDock({
   isSortMode,
+  isDark,
   themeMode,
   onToggleSortMode,
   onToggleTheme,
@@ -75,10 +79,10 @@ export function FloatingDock({
       <button
         type="button"
         onClick={onToggleTheme}
-        title={themeMode === 'dark' ? '切换浅色模式' : '切换深色模式'}
+        title={(isDark ?? themeMode === 'dark') ? '切换外观模式' : '切换深色模式'}
         className="flex h-7 w-7 items-center justify-center rounded-full text-neutral-600 dark:text-neutral-400 transition hover:bg-neutral-100 dark:hover:bg-neutral-800 hover:text-neutral-900 dark:hover:text-white"
       >
-        {themeMode === 'dark' ? (
+        {(isDark ?? themeMode === 'dark') ? (
           <Moon className="h-3.5 w-3.5 text-blue-400" />
         ) : (
           <Sun className="h-3.5 w-3.5 text-amber-500" />

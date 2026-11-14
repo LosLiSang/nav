@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import { Bold, Check, ChevronRight, Italic, Minus, Plus } from 'lucide-react'
+import { Activity, Bold, Check, ChevronRight, Italic, Minus, Plus } from 'lucide-react'
 import {
   CJK_FONTS,
   FONT_DESIGNS,
@@ -10,6 +10,7 @@ import {
   findFont,
 } from '../../lib/fonts'
 import { resolveTextColor } from '../../lib/utils'
+import { refreshAllProbedOrigins } from '../../lib/reachability'
 import type { IconShape, Settings } from '../../types'
 import { FontSlotPicker, useLocalFontFamilies } from './FontPicker'
 import { Group, Row, Segmented } from './ui'
@@ -76,6 +77,28 @@ export function BookmarksSection({
             onChange={(e) => onChange({ showBookmarkIcon: e.target.checked })}
             className="nav-switch"
           />
+        </Row>
+        <Row label="内网 / 服务器状态灯" hint="为内网、VPN、GPU、服务器书签探测在线状态">
+          <div className="flex items-center gap-2.5">
+            {settings.enableReachabilityCheck !== false && (
+              <button
+                type="button"
+                onClick={() => refreshAllProbedOrigins()}
+                className={SECONDARY_BUTTON}
+              >
+                <Activity className="h-3.5 w-3.5 text-emerald-500" />
+                <span>重新检测</span>
+              </button>
+            )}
+            <input
+              type="checkbox"
+              role="switch"
+              aria-label="内网 / 服务器状态灯"
+              checked={settings.enableReachabilityCheck !== false}
+              onChange={(e) => onChange({ enableReachabilityCheck: e.target.checked })}
+              className="nav-switch"
+            />
+          </div>
         </Row>
         <Row label="图标形状">
           <Segmented

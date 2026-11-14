@@ -64,7 +64,7 @@ export function BottomSection(props: Props) {
           onContextMenuBookmark={props.onContextMenuBookmark}
         />
 
-        {/* Right: Widget tools (Memo, Calendar, 2FA, QR, Dev tools + cute Cat illustration) */}
+        {/* Right: Widget tools (Calendar, 2FA, QR, Dev tools) */}
         <WidgetToolsCard
           totpAccounts={props.totpAccounts}
           settings={props.settings}

@@ -159,10 +159,15 @@ export function SettingsPanel({
         <Row label="外观模式">
           <Segmented
             label="外观模式"
-            value={settings.themeMode === 'dark' ? 'dark' : 'light'}
+            value={
+              settings.themeMode === 'dark' || settings.themeMode === 'system'
+                ? settings.themeMode
+                : 'light'
+            }
             options={[
               { value: 'light', label: '浅色' },
               { value: 'dark', label: '深色' },
+              { value: 'system', label: '跟随系统' },
             ]}
             onChange={(v) => onChange({ themeMode: v })}
           />

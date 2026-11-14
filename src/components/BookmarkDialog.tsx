@@ -1,6 +1,6 @@
 import { createPortal } from 'react-dom'
 import { useEffect, useId, useRef, useState } from 'react'
-import { Camera, Check, ChevronDown, Edit3, Folder, Loader2, Shield, X } from 'lucide-react'
+import { Activity, Camera, Check, ChevronDown, Edit3, Folder, Loader2, Shield, X } from 'lucide-react'
 import { faviconFor, fetchWebsiteTitle, hostnameOf, normalizeIconUrl, normalizeUrl } from '../lib/utils'
 import { useNavStore } from '../store/useNavStore'
 import { IconPickerModal } from './IconPickerModal'
@@ -21,6 +21,7 @@ type Props = {
     iconUrl?: string
     note?: string
     isPrivate?: boolean
+    checkStatus?: boolean
   }) => Promise<void>
 }
 
@@ -52,6 +53,7 @@ export function BookmarkDialog({
   const [showIconPicker, setShowIconPicker] = useState(false)
   const [showPrivacy, setShowPrivacy] = useState(false)
   const [isPrivate, setIsPrivate] = useState(Boolean(bookmark?.isPrivate))
+  const [checkStatus, setCheckStatus] = useState<boolean | undefined>(bookmark?.checkStatus)
   const [fetchingTitle, setFetchingTitle] = useState(false)
   const [fetchStatus, setFetchStatus] = useState<'idle' | 'failed' | 'success'>('idle')
   const [saving, setSaving] = useState(false)
@@ -124,6 +126,7 @@ export function BookmarkDialog({
         iconUrl: normalizeIconUrl(iconUrl.trim()) || undefined,
         note: note.trim() || undefined,
         isPrivate: isPrivate || undefined,
+        checkStatus,
       })
       if (keepOpen) {
         setTitle('')
@@ -132,6 +135,7 @@ export function BookmarkDialog({
         setNote('')
         setShowNote(false)
         setIsPrivate(false)
+        setCheckStatus(undefined)
         setShowPrivacy(false)
         setShowCategorySelect(false)
         urlInputRef.current?.focus()
@@ -253,16 +257,43 @@ export function BookmarkDialog({
             </div>
           </div>
 
-          {/* Row 3: Add Note (Left) & Category Switcher (Right) */}
-          <div className="flex items-center justify-between gap-2 pt-1">
-            <button
-              type="button"
-              onClick={() => setShowNote((prev) => !prev)}
-              className="flex shrink-0 whitespace-nowrap items-center gap-1 text-neutral-600 dark:text-neutral-300 hover:text-neutral-900 dark:hover:text-white"
-            >
-              <Edit3 className="h-3.5 w-3.5 shrink-0" />
-              <span>{showNote ? '收起备注' : '添加备注'}</span>
-            </button>
+          {/* Row 3: Add Note & Status Monitor (Left) + Category Switcher (Right) */}
+          <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
+            <div className="flex items-center gap-3">
+              <button
+                type="button"
+                onClick={() => setShowNote((prev) => !prev)}
+                className="flex shrink-0 whitespace-nowrap items-center gap-1 text-neutral-600 dark:text-neutral-300 hover:text-neutral-900 dark:hover:text-white"
+              >
+                <Edit3 className="h-3.5 w-3.5 shrink-0" />
+                <span>{showNote ? '收起备注' : '添加备注'}</span>
+              </button>
+
+              <button
+                type="button"
+                data-testid="bookmark-status-mode"
+                onClick={() =>
+                  setCheckStatus((prev) => (prev === undefined ? true : prev === true ? false : undefined))
+                }
+                title="切换该书签的连通性状态灯探测方式（自动识别内网/服务器/GPU/VPN、强制开启或强制关闭）"
+                className={`flex shrink-0 whitespace-nowrap items-center gap-1 transition cursor-pointer ${
+                  checkStatus === true
+                    ? 'font-medium text-emerald-600 dark:text-emerald-400'
+                    : checkStatus === false
+                      ? 'text-neutral-400 dark:text-neutral-500'
+                      : 'text-neutral-600 dark:text-neutral-300 hover:text-neutral-900 dark:hover:text-white'
+                }`}
+              >
+                <Activity className="h-3.5 w-3.5 shrink-0" />
+                <span>
+                  {checkStatus === true
+                    ? '状态灯：已开启'
+                    : checkStatus === false
+                      ? '状态灯：已关闭'
+                      : '状态灯：自动'}
+                </span>
+              </button>
+            </div>
 
             <div className="relative flex min-w-0 flex-1 items-center justify-end gap-1 text-neutral-600 dark:text-neutral-300">
               <Folder className="h-3.5 w-3.5 shrink-0 text-neutral-400 dark:text-neutral-500" />

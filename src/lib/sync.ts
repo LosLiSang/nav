@@ -48,6 +48,7 @@ export const DEVICE_LOCAL_SETTINGS: (keyof Settings)[] = [
   'showNotice',
   'rightSidebarCollapsed',
   'leftSidebarCollapsed',
+  'zenMode',
 ]
 
 export { DEFAULT_SYNC_URL, normalizeSyncUrl } from './sync-url.ts'

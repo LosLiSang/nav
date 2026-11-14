@@ -4,6 +4,20 @@ export { hostnameOf, normalizeUrl } from './url.ts'
 import { loadServerUrl, loadSession } from './auth.ts'
 
 /**
+ * 根据 themeMode 解析当前实际是否处于深色外观。
+ * 当 themeMode === 'system' 时读取操作系统 prefers-color-scheme。
+ */
+export function isEffectiveDark(themeMode?: Settings['themeMode']): boolean {
+  if (themeMode === 'dark') return true
+  if (themeMode === 'system') {
+    return typeof window !== 'undefined' && typeof window.matchMedia === 'function'
+      ? window.matchMedia('(prefers-color-scheme: dark)').matches
+      : false
+  }
+  return false
+}
+
+/**
  * 书签文字在暗色模式下的实际渲染颜色。
  *
  * 用户存的是一个"浅色模式用"的文字色（默认 #1f2937 深灰）。暗色下照用会变成
@@ -13,7 +27,7 @@ import { loadServerUrl, loadSession } from './auth.ts'
  * 必须用同一套判断，否则预览会显示成卡片实际渲染不出来的颜色，等于骗人。
  */
 export function resolveTextColor(settings: Settings): string {
-  if (settings.themeMode === 'dark') {
+  if (isEffectiveDark(settings.themeMode)) {
     const color = settings.textColor
     if (!color || color === '#1f2937' || color === '#000000') return '#f3f4f6'
     return color

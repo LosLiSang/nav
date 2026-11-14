@@ -160,39 +160,7 @@ export function WidgetToolsCard({
   }
 
   return (
-    <div className="relative mt-8 lg:mt-0 w-full lg:w-[380px] flex-shrink-0">
-      {/* Cute typing cat illustration */}
-      <div className="pointer-events-none absolute -top-11 right-6 z-10 flex items-center">
-        <svg
-          width="72"
-          height="48"
-          viewBox="0 0 120 80"
-          fill="none"
-          xmlns="http://www.w3.org/2000/svg"
-          className="drop-shadow-md"
-        >
-          <ellipse cx="60" cy="12" rx="16" ry="4" stroke="#f59e0b" strokeWidth="2.5" />
-          <path
-            d="M32 36C32 24 44 18 60 18C76 18 88 24 88 36C88 46 80 54 60 54C40 54 32 46 32 36Z"
-            fill="#ffffff"
-            stroke="#334155"
-            strokeWidth="2.5"
-          />
-          <polygon points="36,24 28,12 44,18" fill="#ffffff" stroke="#334155" strokeWidth="2" />
-          <polygon points="84,24 92,12 76,18" fill="#ffffff" stroke="#334155" strokeWidth="2" />
-          <path d="M48 34C48 34 50 36 53 34" stroke="#334155" strokeWidth="2" strokeLinecap="round" />
-          <path d="M67 34C67 34 70 36 73 34" stroke="#334155" strokeWidth="2" strokeLinecap="round" />
-          <circle cx="44" cy="38" r="3" fill="#fca5a5" />
-          <circle cx="76" cy="38" r="3" fill="#fca5a5" />
-          <path d="M57 39Q60 42 63 39" stroke="#334155" strokeWidth="1.5" strokeLinecap="round" />
-          <rect x="25" y="52" width="70" height="18" rx="3" fill="#e2e8f0" stroke="#475569" strokeWidth="2" />
-          <line x1="32" y1="58" x2="88" y2="58" stroke="#94a3b8" strokeWidth="2" strokeDasharray="3 3" />
-          <line x1="32" y1="64" x2="88" y2="64" stroke="#94a3b8" strokeWidth="2" strokeDasharray="3 3" />
-          <ellipse cx="44" cy="50" rx="6" ry="5" fill="#ffffff" stroke="#334155" strokeWidth="2" />
-          <ellipse cx="76" cy="50" rx="6" ry="5" fill="#ffffff" stroke="#334155" strokeWidth="2" />
-        </svg>
-      </div>
-
+    <div className="relative w-full lg:w-[380px] flex-shrink-0">
       {/* Widget Card Container */}
       <div
         className={`flex flex-col overflow-hidden nav-glass text-neutral-800 dark:text-neutral-100 ${cardRadius}`}

@@ -14,9 +14,10 @@ import {
 import { useShallow } from 'zustand/react/shallow'
 import { SEARCH_ENGINES } from './lib/defaults'
 import { faviconFor, hostnameOf } from './lib/utils'
+import { probeOrigin, probeOriginKey, shouldProbeBookmark } from './lib/reachability'
 import { resolveContentWidth } from './lib/contentWidth'
 import { useNavStore } from './store/useNavStore'
-import type { Bookmark } from './types'
+import type { Bookmark, ThemeMode } from './types'
 
 import { BottomSection } from './components/BottomSection'
 import { ConfirmModal } from './components/ConfirmModal'
@@ -27,6 +28,7 @@ import { SearchBar, type SearchBarHandle } from './components/SearchBar'
 import type { TabType } from './components/SettingsPanel'
 import { getSubIcon } from './components/SubCategorySection'
 import { TopNavbar } from './components/TopNavbar'
+import { ZenClockHero } from './components/ZenClockHero'
 import { DEFAULT_ACCENT, accentInk } from './lib/accent'
 
 function createLazySlot<P extends object>(loader: () => Promise<ComponentType<P>>) {
@@ -258,8 +260,70 @@ export default function App() {
     useSensor(PointerSensor, { activationConstraint: { distance: 6 } }),
   )
 
-  const isDark = settings.themeMode === 'dark'
+  const [systemDark, setSystemDark] = useState(() =>
+    typeof window !== 'undefined' && typeof window.matchMedia === 'function'
+      ? window.matchMedia('(prefers-color-scheme: dark)').matches
+      : false,
+  )
+
+  useEffect(() => {
+    if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') return
+    const mq = window.matchMedia('(prefers-color-scheme: dark)')
+    const onChange = (e: MediaQueryListEvent) => setSystemDark(e.matches)
+    setSystemDark(mq.matches)
+    mq.addEventListener('change', onChange)
+    return () => mq.removeEventListener('change', onChange)
+  }, [])
+
+  const isDark =
+    settings.themeMode === 'dark' || (settings.themeMode === 'system' && systemDark)
+  const isZenMode = Boolean(settings.zenMode)
   const accentColor = settings.highlightColor || '#ff6900'
+
+  function cycleThemeMode() {
+    const current: ThemeMode = settings.themeMode ?? 'light'
+    const next: ThemeMode =
+      current === 'light' ? 'dark' : current === 'dark' ? 'system' : 'light'
+    void updateSettings({ themeMode: next })
+  }
+
+  useEffect(() => {
+    if (!isZenMode) return
+    const hasModalOpen =
+      dialogOpen ||
+      settingsOpen ||
+      iconCacheOpen ||
+      Boolean(deletingBookmark) ||
+      Boolean(iconPickerBookmark) ||
+      Boolean(contextMenu)
+    const onWheel = (e: WheelEvent) => {
+      if (hasModalOpen || e.deltaY < 28) return
+      if (e.target instanceof Element && e.target.closest('.nav-dialog, .no-scrollbar, [role="dialog"]')) return
+      void updateSettings({ zenMode: false })
+    }
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (hasModalOpen || e.key !== 'Escape') return
+      const activeEl = document.activeElement as HTMLElement | null
+      if (activeEl?.tagName === 'INPUT' && searchQuery.trim()) return
+      void updateSettings({ zenMode: false })
+    }
+    window.addEventListener('wheel', onWheel, { passive: true })
+    window.addEventListener('keydown', onKeyDown)
+    return () => {
+      window.removeEventListener('wheel', onWheel)
+      window.removeEventListener('keydown', onKeyDown)
+    }
+  }, [
+    contextMenu,
+    deletingBookmark,
+    dialogOpen,
+    iconCacheOpen,
+    iconPickerBookmark,
+    isZenMode,
+    searchQuery,
+    settingsOpen,
+    updateSettings,
+  ])
 
   useEffect(() => {
     void initialize()
@@ -472,6 +536,17 @@ export default function App() {
       onDragEnd={handleDragEnd}
     >
       <div
+        onDoubleClick={(e) => {
+          if (
+            e.target instanceof Element &&
+            e.target.closest(
+              'header, section, aside, button, a, input, textarea, select, label, [role="dialog"], .nav-glass, .nav-dialog',
+            )
+          ) {
+            return
+          }
+          void updateSettings({ zenMode: !isZenMode })
+        }}
         className={`relative min-h-screen w-full select-none overflow-x-clip font-sans antialiased ${isDark ? 'dark text-neutral-100' : 'text-neutral-800'}`}
         style={{ '--glass-alpha': settings.cardOpacity / 100 } as CSSProperties}
       >
@@ -488,10 +563,9 @@ export default function App() {
         <div
           className="fixed inset-0 bg-black pointer-events-none transition-opacity duration-300"
           style={{
-            opacity:
-              settings.themeMode === 'dark'
-                ? Math.max(0.45, settings.wallpaperDim / 100)
-                : settings.wallpaperDim / 100,
+            opacity: isDark
+              ? Math.max(0.45, settings.wallpaperDim / 100)
+              : settings.wallpaperDim / 100,
           }}
         />
 
@@ -500,6 +574,10 @@ export default function App() {
           avatarUrl={settings.avatarUrl}
           city={settings.weatherCity || '杭州'}
           settings={settings}
+          isDark={isDark}
+          zenMode={isZenMode}
+          onToggleZenMode={() => void updateSettings({ zenMode: !isZenMode })}
+          onCycleThemeMode={cycleThemeMode}
           onUpdateCity={(city) => void updateSettings({ weatherCity: city })}
           onOpenSettings={(tab) => {
             if (tab) setSettingsTab(tab)
@@ -511,27 +589,43 @@ export default function App() {
           }}
         />
 
-        {/* Main Layout Container: Center Workspace + Persistent Right Sidebar */}
-        {/* 内容区宽度 = 窗口宽度的百分比（含右侧工作台），小屏始终铺满 */}
-        <div
-          className="relative z-10 mx-auto flex w-full flex-col xl:flex-row justify-center items-stretch xl:items-start gap-2.5 sm:gap-3 px-2 sm:px-4 lg:pr-14 py-2.5 sm:py-3.5 transition-[width] duration-200"
-          style={{ width: `max(${resolveContentWidth(settings)}%, min(100%, 768px))` }}
-        >
-          {/* Main Content Area */}
-          <main className="flex-1 min-w-0 space-y-2.5 sm:space-y-3.5">
-            {/* 1. Search Box */}
-            <SearchBar
-              ref={searchBarRef}
-              engines={SEARCH_ENGINES}
-              settings={settings}
-              query={searchQuery}
-              onChangeQuery={setSearchQuery}
-              onSelectEngine={setActiveSearchEngine}
-              onChangeSettings={updateSettings}
-            />
+        {isZenMode ? (
+          <ZenClockHero
+            ref={searchBarRef}
+            engines={SEARCH_ENGINES}
+            settings={settings}
+            bookmarks={bookmarks}
+            cachedIcons={cachedIcons}
+            failedDomains={failedDomains}
+            query={searchQuery}
+            onChangeQuery={setSearchQuery}
+            onSelectEngine={setActiveSearchEngine}
+            onChangeSettings={updateSettings}
+            onExitZenMode={() => void updateSettings({ zenMode: false })}
+          />
+        ) : (
+          <>
+            {/* Main Layout Container: Center Workspace + Persistent Right Sidebar */}
+            {/* 内容区宽度 = 窗口宽度的百分比（含右侧工作台），小屏始终铺满 */}
+            <div
+              className="relative z-10 mx-auto flex w-full flex-col xl:flex-row justify-center items-stretch xl:items-start gap-2.5 sm:gap-3 px-2 sm:px-4 lg:pr-14 py-2.5 sm:py-3.5 transition-[width] duration-200"
+              style={{ width: `max(${resolveContentWidth(settings)}%, min(100%, 768px))` }}
+            >
+              {/* Main Content Area */}
+              <main className="flex-1 min-w-0 space-y-2.5 sm:space-y-3.5">
+                {/* 1. Search Box */}
+                <SearchBar
+                  ref={searchBarRef}
+                  engines={SEARCH_ENGINES}
+                  settings={settings}
+                  query={searchQuery}
+                  onChangeQuery={setSearchQuery}
+                  onSelectEngine={setActiveSearchEngine}
+                  onChangeSettings={updateSettings}
+                />
 
-          {/* 2. Top Main Category Card & 7-column Bookmarks Grid */}
-          <MainCategoryCard
+              {/* 2. Top Main Category Card & 7-column Bookmarks Grid */}
+              <MainCategoryCard
             categories={categories}
             activeCategoryId={settings.activeCategoryId}
             bookmarks={activeMainBookmarks}
@@ -554,9 +648,9 @@ export default function App() {
             onUpdateSettings={updateSettings}
           />
 
-          {/* 3. Bottom Multi-tier Categories Section + Right Widgets Section */}
-          {/* z-20 让工具卡片及其上方的猫咪插画盖住上方主分类卡片（未展开下拉时为 z-10），避免插画被卡片裁掉；主分类卡片在弹出菜单时动态提升至 z-30 */}
-          <div id="tools-section" className="relative z-20">
+            {/* 3. Bottom Multi-tier Categories Section + Right Widgets Section */}
+            {/* z-20 让工具卡片弹出层盖住上方主分类卡片（未展开下拉时为 z-10）；主分类卡片在弹出菜单时动态提升至 z-30 */}
+            <div id="tools-section" className="relative z-20">
             <BottomSection
               subSections={subSections}
               subCategories={subCategories}
@@ -611,26 +705,25 @@ export default function App() {
           )}
         </div>
 
-        {/* Far Right Floating Quick Dock */}
-        <FloatingDock
-          isSortMode={settings.isSortMode}
-          themeMode={settings.themeMode}
-          onToggleTheme={() =>
-            updateSettings({
-              themeMode: settings.themeMode === 'dark' ? 'light' : 'dark',
-            })
-          }
-          onToggleSortMode={toggleSortMode}
-          onOpenMemo={() => {
-            void updateSettings({ rightSidebarCollapsed: false })
-            setRightSidebarTab('todo')
-          }}
-          onOpenTools={() => {
-            const el = document.getElementById('tools-section')
-            el?.scrollIntoView({ behavior: 'smooth' })
-            setActiveWidgetTab('tools')
-          }}
-        />
+            {/* Far Right Floating Quick Dock */}
+            <FloatingDock
+              isSortMode={settings.isSortMode}
+              themeMode={settings.themeMode}
+              isDark={isDark}
+              onToggleTheme={cycleThemeMode}
+              onToggleSortMode={toggleSortMode}
+              onOpenMemo={() => {
+                void updateSettings({ rightSidebarCollapsed: false })
+                setRightSidebarTab('todo')
+              }}
+              onOpenTools={() => {
+                const el = document.getElementById('tools-section')
+                el?.scrollIntoView({ behavior: 'smooth' })
+                setActiveWidgetTab('tools')
+              }}
+            />
+          </>
+        )}
 
        {/* Drag Overlay for dragging bookmark item */}
        <DragOverlay
@@ -684,33 +777,56 @@ export default function App() {
        </DragOverlay>
 
         {/* Right-click Context Menu */}
-        {contextMenu && (
-          <BookmarkContextMenuSlot.Slot
-            bookmark={contextMenu.bookmark}
-            x={contextMenu.x}
-            y={contextMenu.y}
-            onClose={() => setContextMenu(null)}
-            onEdit={(b) => {
-              openAddDialog(b)
-            }}
-            onChangeIcon={(b) => {
-              setIconPickerBookmark(b)
-            }}
-            onDelete={(id) => {
-              const bm = bookmarks.find((b) => b.id === id)
-              if (bm) setDeletingBookmark(bm)
-            }}
-            onToggleFavorite={(id) => {
-              void toggleFavorite(id)
-            }}
-            onRefreshIcon={async (b) => {
-              if (b.iconUrl) {
-                await updateBookmark(b.id, { iconUrl: undefined })
-              }
-              void refreshIcon(hostnameOf(b.url), b.url)
-            }}
-          />
-        )}
+        {contextMenu && (() => {
+          const bm = contextMenu.bookmark
+          const groupNames: Array<string | undefined> = []
+          if (bm.categoryId) {
+            groupNames.push(categories.find((c) => c.id === bm.categoryId)?.name)
+          }
+          if (bm.subCategoryId) {
+            const subCat = subCategories.find((c) => c.id === bm.subCategoryId)
+            groupNames.push(subCat?.name)
+            if (subCat?.sectionId) {
+              groupNames.push(subSections.find((s) => s.id === subCat.sectionId)?.name)
+            }
+          }
+          const isProbed = shouldProbeBookmark(bm, groupNames.filter(Boolean).join(' '))
+          return (
+            <BookmarkContextMenuSlot.Slot
+              bookmark={bm}
+              x={contextMenu.x}
+              y={contextMenu.y}
+              isProbed={isProbed}
+              onClose={() => setContextMenu(null)}
+              onEdit={(b) => {
+                openAddDialog(b)
+              }}
+              onChangeIcon={(b) => {
+                setIconPickerBookmark(b)
+              }}
+              onDelete={(id) => {
+                const target = bookmarks.find((b) => b.id === id)
+                if (target) setDeletingBookmark(target)
+              }}
+              onToggleFavorite={(id) => {
+                void toggleFavorite(id)
+              }}
+              onToggleCheckStatus={(b, nextChecked) => {
+                void updateBookmark(b.id, { checkStatus: nextChecked })
+                if (nextChecked) {
+                  const origin = probeOriginKey(b.url)
+                  if (origin) void probeOrigin(origin, true)
+                }
+              }}
+              onRefreshIcon={async (b) => {
+                if (b.iconUrl) {
+                  await updateBookmark(b.id, { iconUrl: undefined })
+                }
+                void refreshIcon(hostnameOf(b.url), b.url)
+              }}
+            />
+          )
+        })()}
 
         {/* Direct Icon Picker Modal */}
         {iconPickerBookmark && (

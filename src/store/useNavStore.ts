@@ -21,6 +21,7 @@ import {
   fetchFaviconBlob,
   getFaviconCandidates,
   hostnameOf,
+  isEffectiveDark,
   normalizeIconUrl,
 } from '../lib/utils'
 import { IconRequestPool } from '../lib/iconRequestPool'
@@ -185,6 +186,7 @@ type NavState = {
     iconUrl?: string
     note?: string
     isPrivate?: boolean
+    checkStatus?: boolean
   }) => Promise<void>
   updateBookmark: (bookmarkId: string, values: Partial<Omit<Bookmark, 'id'>>) => Promise<void>
   deleteBookmark: (bookmarkId: string) => Promise<void>
@@ -990,7 +992,7 @@ export const useNavStore = create<NavState>((set, get) => ({
 
         await saveSettings(nextSettings)
         if (typeof document !== 'undefined') {
-          document.documentElement.classList.toggle('dark', nextSettings.themeMode === 'dark')
+          document.documentElement.classList.toggle('dark', isEffectiveDark(nextSettings.themeMode))
         }
         lastSyncedDataSignature = syncDocSignature(
           buildSyncDoc(
@@ -1082,7 +1084,7 @@ export const useNavStore = create<NavState>((set, get) => ({
   updateSettings(values) {
     const settings = { ...get().settings, ...values }
     if (typeof document !== 'undefined' && 'themeMode' in values) {
-      document.documentElement.classList.toggle('dark', settings.themeMode === 'dark')
+      document.documentElement.classList.toggle('dark', isEffectiveDark(settings.themeMode))
     }
     set({ settings })
     void saveSettings(settings)
@@ -1349,6 +1351,7 @@ export const useNavStore = create<NavState>((set, get) => ({
       iconUrl: values.iconUrl?.trim() || undefined,
       ...(trimmedNote ? { note: trimmedNote } : {}),
       ...(values.isPrivate ? { isPrivate: true } : {}),
+      ...(typeof values.checkStatus === 'boolean' ? { checkStatus: values.checkStatus } : {}),
       order: relevant.length,
       createdAt: now,
       updatedAt: now,
@@ -1362,6 +1365,7 @@ export const useNavStore = create<NavState>((set, get) => ({
     if (!current) return
     const nextNote = 'note' in values ? values.note?.trim() || undefined : current.note
     const nextPrivate = 'isPrivate' in values ? (values.isPrivate ? true : undefined) : current.isPrivate
+    const nextCheckStatus = 'checkStatus' in values ? values.checkStatus : current.checkStatus
     const updated: Bookmark = {
       ...current,
       ...values,
@@ -1370,6 +1374,7 @@ export const useNavStore = create<NavState>((set, get) => ({
       iconUrl: 'iconUrl' in values ? values.iconUrl?.trim() || undefined : current.iconUrl,
       note: nextNote,
       isPrivate: nextPrivate,
+      checkStatus: nextCheckStatus,
       updatedAt: Date.now(),
     }
     await db.bookmarks.put(updated)
