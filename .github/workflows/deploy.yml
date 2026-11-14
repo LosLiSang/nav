@@ -6,6 +6,9 @@ on:
       - main
       - master
       - dev
+  pull_request:
+    branches:
+      - main
   workflow_dispatch:
 
 permissions:
@@ -14,7 +17,7 @@ permissions:
   id-token: write
 
 concurrency:
-  group: 'pages'
+  group: ${{ github.event_name == 'pull_request' && format('pr-{0}', github.event.pull_request.number) || 'pages' }}
   cancel-in-progress: true
 
 jobs:
@@ -24,10 +27,11 @@ jobs:
       - name: Checkout main branch (Production)
         uses: actions/checkout@v4
         with:
-          ref: main
+          ref: ${{ github.event_name == 'pull_request' && '' || (github.ref == 'refs/heads/main' && github.sha || 'main') }}
           path: main-repo
 
       - name: Checkout dev branch (Preview)
+        if: github.event_name != 'pull_request'
         uses: actions/checkout@v4
         continue-on-error: true
         id: checkout-dev
@@ -38,14 +42,24 @@ jobs:
       - name: Setup Node.js
         uses: actions/setup-node@v4
         with:
-          node-version: 20
+          node-version: 24
           cache: npm
           cache-dependency-path: '**/package-lock.json'
 
-      - name: Build main branch (Production)
+      - name: Verify and build main branch (Production)
         working-directory: main-repo
         run: |
-          npm ci || npm install
+          npm ci
+          npm run lint
+          npm run check:grid
+          npm run check:cache
+          npm run test:worker
+          if [ -f worker/package-lock.json ]; then
+            npm --prefix worker ci --ignore-scripts
+          else
+            npm --prefix worker install --no-save --ignore-scripts
+          fi
+          npm --prefix worker run typecheck
           npm run build
           mkdir -p ../site-dist
           cp -r dist/* ../site-dist/
@@ -56,10 +70,10 @@ jobs:
           VITE_SYNC_URL: https://nav.lisang.workers.dev
 
       - name: Build dev branch (Preview)
-        if: steps.checkout-dev.outcome == 'success'
+        if: github.event_name != 'pull_request' && steps.checkout-dev.outcome == 'success'
         working-directory: dev-repo
         run: |
-          npm ci || npm install
+          npm ci
           npm run build
           mkdir -p ../site-dist/dev
           cp -r dist/* ../site-dist/dev/
@@ -67,11 +81,13 @@ jobs:
           VITE_SYNC_URL: https://nav.lisang.workers.dev
 
       - name: Upload Pages artifact
+        if: github.event_name != 'pull_request'
         uses: actions/upload-pages-artifact@v3
         with:
           path: site-dist
 
   deploy:
+    if: github.event_name != 'pull_request'
     environment:
       name: github-pages
       url: ${{ steps.deployment.outputs.page_url }}

@@ -1,7 +1,7 @@
 /**
  * 网页标题与图标抓取 (100% Cloudflare Worker 纯云端架构) 端到端与交互验证测试
  */
-import { spawn } from 'node:child_process'
+import { spawn, spawnSync } from 'node:child_process'
 import { createServer } from 'node:http'
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -77,67 +77,70 @@ async function main() {
 
   // 1. Worker 端点测试
   let fixtureServer
-  if (LOCAL_FIXTURES) {
-    fixtureServer = createServer((req, res) => {
-      res.setHeader('Access-Control-Allow-Origin', '*')
-      const url = new URL(req.url, WORKER_URL)
-      if (url.pathname === '/api/icon') {
-        res.setHeader('Content-Type', 'image/svg+xml')
-        res.end(SVG_ICON)
-      } else {
-        res.setHeader('Content-Type', 'application/json')
-        res.end(JSON.stringify({ title: url.searchParams.get('url')?.includes('linux.do') ? 'LINUX DO' : 'Example Domain' }))
-      }
-    })
-    await new Promise(resolve => fixtureServer.listen(8799, '127.0.0.1', resolve))
-    fixtureServer.unref()
-  }
-  const agent = LOCAL_FIXTURES ? null : new ProxyAgent(PROXY)
-  const workerFetch = (url, init = {}) => LOCAL_FIXTURES
-    ? fetch(url, init) : undiciFetch(url, { dispatcher: agent, ...init })
-
-  const res1 = await workerFetch(`${WORKER_URL}/api/title?url=${encodeURIComponent('https://example.com')}`)
-  const data1 = await res1.json()
-  check('Worker 标题抓取 (example.com)', Boolean(data1.title), `title="${data1.title}"`)
-
-  const res2 = await workerFetch(`${WORKER_URL}/api/title?url=${encodeURIComponent('https://linux.do/')}`)
-  const data2 = await res2.json()
-  const linuxDoTitleOk = Boolean(
-    data2.title &&
-    (data2.title.includes('LINUX DO') || data2.title.includes('Linux Do'))
-  )
-  check(LOCAL_FIXTURES ? '本地响应夹具返回标题 (linux.do)' : 'Worker 穿透 Cloudflare 盾提取真实标题 (linux.do)', linuxDoTitleOk, `title="${data2.title}"`)
-
-  const resLinuxIcon = await workerFetch(`${WORKER_URL}/api/icon?domain=linux.do`)
-  const linuxIconBuf = Buffer.from(await resLinuxIcon.arrayBuffer())
-  check(
-    'Worker 代理拉取网站高清图标 (linux.do)',
-    resLinuxIcon.ok && linuxIconBuf.length > 100,
-    `status=${resLinuxIcon.status}, size=${linuxIconBuf.length}B`,
-  )
-
-  console.log('\n=== 2. 启动纯前端 Vite 开发服务器（零后端代理代码） ===')
-  const vite = spawn(process.execPath, ['node_modules/vite/bin/vite.js', '--host', '127.0.0.1', '--port', String(APP_PORT), '--strictPort'], {
-    stdio: 'ignore',
-    env: {
-      ...process.env,
-      VITE_SYNC_URL: WORKER_URL,
-    },
-  })
-
-  await poll(async () => {
-    try {
-      const res = await fetch(`${APP_URL}/`)
-      return res.ok
-    } catch {
-      return false
-    }
-  }, 20000, 'Vite dev server')
-  console.log(`Vite 前端服务就绪: ${APP_URL}\n`)
-
+  let agent
+  let vite
   let proc = null
   let profile = null
+  let ws = null
   try {
+    if (LOCAL_FIXTURES) {
+      fixtureServer = createServer((req, res) => {
+        res.setHeader('Access-Control-Allow-Origin', '*')
+        const url = new URL(req.url, WORKER_URL)
+        if (url.pathname === '/api/icon') {
+          res.setHeader('Content-Type', 'image/svg+xml')
+          res.end(SVG_ICON)
+        } else {
+          res.setHeader('Content-Type', 'application/json')
+          res.end(JSON.stringify({ title: url.searchParams.get('url')?.includes('linux.do') ? 'LINUX DO' : 'Example Domain' }))
+        }
+      })
+      await new Promise(resolve => fixtureServer.listen(8799, '127.0.0.1', resolve))
+      fixtureServer.unref()
+    }
+    agent = LOCAL_FIXTURES ? null : new ProxyAgent(PROXY)
+    const workerFetch = (url, init = {}) => LOCAL_FIXTURES
+      ? fetch(url, init) : undiciFetch(url, { dispatcher: agent, ...init })
+
+    const res1 = await workerFetch(`${WORKER_URL}/api/title?url=${encodeURIComponent('https://example.com')}`)
+    const data1 = await res1.json()
+    check('Worker 标题抓取 (example.com)', Boolean(data1.title), `title="${data1.title}"`)
+
+    const res2 = await workerFetch(`${WORKER_URL}/api/title?url=${encodeURIComponent('https://linux.do/')}`)
+    const data2 = await res2.json()
+    const linuxDoTitleOk = Boolean(
+      data2.title &&
+      (data2.title.includes('LINUX DO') || data2.title.includes('Linux Do'))
+    )
+    check(LOCAL_FIXTURES ? '本地响应夹具返回标题 (linux.do)' : 'Worker 穿透 Cloudflare 盾提取真实标题 (linux.do)', linuxDoTitleOk, `title="${data2.title}"`)
+
+    const resLinuxIcon = await workerFetch(`${WORKER_URL}/api/icon?domain=linux.do`)
+    const linuxIconBuf = Buffer.from(await resLinuxIcon.arrayBuffer())
+    check(
+      'Worker 代理拉取网站高清图标 (linux.do)',
+      resLinuxIcon.ok && linuxIconBuf.length > 100,
+      `status=${resLinuxIcon.status}, size=${linuxIconBuf.length}B`,
+    )
+
+    console.log('\n=== 2. 启动纯前端 Vite 开发服务器（零后端代理代码） ===')
+    vite = spawn(process.execPath, ['node_modules/vite/bin/vite.js', '--host', '127.0.0.1', '--port', String(APP_PORT), '--strictPort'], {
+      stdio: 'ignore',
+      env: {
+        ...process.env,
+        VITE_SYNC_URL: WORKER_URL,
+      },
+    })
+
+    await poll(async () => {
+      try {
+        const res = await fetch(`${APP_URL}/`)
+        return res.ok
+      } catch {
+        return false
+      }
+    }, 20000, 'Vite dev server')
+    console.log(`Vite 前端服务就绪: ${APP_URL}\n`)
+
     // -------------------------------------------------------------
     // 测试 2：前端完全走 Worker 时的端到端浏览器交互测试
     // -------------------------------------------------------------
@@ -167,7 +170,7 @@ async function main() {
       20000,
       'devtools',
     )
-    const ws = new WebSocket(target)
+    ws = new WebSocket(target)
     await new Promise((res, rej) => {
       ws.addEventListener('open', res, { once: true })
       ws.addEventListener('error', () => rej(new Error('ws error')), { once: true })
@@ -290,18 +293,26 @@ async function main() {
     const shotPath = join(OUT_DIR, 'worker-architecture-linuxdo-success.png')
     writeFileSync(shotPath, Buffer.from(shot.data, 'base64'))
     console.log(`截图工件已生成: ${shotPath}`)
-
-    ws.close()
   } finally {
-    if (proc) {
-      proc.kill()
-      try {
-        rmSync(profile, { recursive: true, force: true })
-      } catch {}
-    }
-    vite.kill()
-    fixtureServer?.close()
-    await agent?.close()
+    try { ws?.close() } catch {}
+    try {
+      if (proc?.pid && process.platform === 'win32') {
+        spawnSync('taskkill', ['/pid', String(proc.pid), '/T', '/F'], { stdio: 'ignore' })
+      }
+    } catch {}
+    try { proc?.kill() } catch {}
+    try {
+      if (vite?.pid && process.platform === 'win32') {
+        spawnSync('taskkill', ['/pid', String(vite.pid), '/T', '/F'], { stdio: 'ignore' })
+      }
+    } catch {}
+    try { vite?.kill() } catch {}
+    await sleep(300)
+    try {
+      if (profile) rmSync(profile, { recursive: true, force: true })
+    } catch {}
+    try { fixtureServer?.close() } catch {}
+    try { await agent?.close() } catch {}
   }
 
   const failed = results.filter((r) => !r.ok)

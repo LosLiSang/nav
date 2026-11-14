@@ -14,7 +14,7 @@
  * 环境变量：EDGE_PATH 指定浏览器可执行文件，OUT_DIR 指定截图输出目录，
  *          APP_URL 覆盖被测地址，PROXY 覆盖代理（默认 127.0.0.1:7890，用于加载在线壁纸）。
  */
-import { spawn } from 'node:child_process'
+import { spawn, spawnSync } from 'node:child_process'
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -186,37 +186,42 @@ const PANELS = [
 
 async function main() {
   mkdirSync(OUT_DIR, { recursive: true })
-  const profile = mkdtempSync(join(tmpdir(), 'nav-dark-'))
-  const proc = spawn(
-    EDGE,
-    [
-      '--headless=new',
-      `--remote-debugging-port=${PORT}`,
-      `--user-data-dir=${profile}`,
-      `--proxy-server=${PROXY}`,
-      '--proxy-bypass-list=127.0.0.1;localhost',
-      '--no-first-run',
-      '--no-default-browser-check',
-      '--disable-extensions',
-      'about:blank',
-    ],
-    { stdio: 'ignore' },
-  )
+  let profile
+  let proc
+  let ws
 
-  const target = await poll(
-    async () => {
-      const list = await (await fetch(`http://127.0.0.1:${PORT}/json/list`)).json()
-      return list.find((t) => t.type === 'page' && t.webSocketDebuggerUrl)?.webSocketDebuggerUrl
-    },
-    20000,
-    'devtools',
-  )
-  const ws = new WebSocket(target)
-  await new Promise((res, rej) => {
-    ws.addEventListener('open', res, { once: true })
-    ws.addEventListener('error', () => rej(new Error('ws error')), { once: true })
-  })
-  const cdp = new Cdp(ws)
+  try {
+    profile = mkdtempSync(join(tmpdir(), 'nav-dark-'))
+    proc = spawn(
+      EDGE,
+      [
+        '--headless=new',
+        `--remote-debugging-port=${PORT}`,
+        `--user-data-dir=${profile}`,
+        `--proxy-server=${PROXY}`,
+        '--proxy-bypass-list=127.0.0.1;localhost',
+        '--no-first-run',
+        '--no-default-browser-check',
+        '--disable-extensions',
+        'about:blank',
+      ],
+      { stdio: 'ignore' },
+    )
+
+    const target = await poll(
+      async () => {
+        const list = await (await fetch(`http://127.0.0.1:${PORT}/json/list`)).json()
+        return list.find((t) => t.type === 'page' && t.webSocketDebuggerUrl)?.webSocketDebuggerUrl
+      },
+      20000,
+      'devtools',
+    )
+    ws = new WebSocket(target)
+    await new Promise((res, rej) => {
+      ws.addEventListener('open', res, { once: true })
+      ws.addEventListener('error', () => rej(new Error('ws error')), { once: true })
+    })
+    const cdp = new Cdp(ws)
   await cdp.send('Page.enable')
   await cdp.send('Runtime.enable')
   await cdp.send('Emulation.setDeviceMetricsOverride', {
@@ -387,17 +392,23 @@ async function main() {
     )
   }
 
-  console.log(`\n截图目录: ${OUT_DIR}`)
-  const failed = results.filter((r) => !r.pass)
-  console.log(`${results.length - failed.length}/${results.length} 通过`)
-  if (failed.length) process.exitCode = 1
-
-  ws.close()
-  proc.kill()
-  await sleep(300)
-  try {
-    rmSync(profile, { recursive: true, force: true })
-  } catch {}
+    console.log(`\n截图目录: ${OUT_DIR}`)
+    const failed = results.filter((r) => !r.pass)
+    console.log(`${results.length - failed.length}/${results.length} 通过`)
+    if (failed.length) process.exitCode = 1
+  } finally {
+    try { ws?.close() } catch {}
+    try {
+      if (proc?.pid && process.platform === 'win32') {
+        spawnSync('taskkill', ['/pid', String(proc.pid), '/T', '/F'], { stdio: 'ignore' })
+      }
+    } catch {}
+    try { proc?.kill() } catch {}
+    await sleep(300)
+    try {
+      if (profile) rmSync(profile, { recursive: true, force: true })
+    } catch {}
+  }
 }
 
 main().catch((e) => {

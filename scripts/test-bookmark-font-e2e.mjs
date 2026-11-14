@@ -83,34 +83,40 @@ true`
 
 async function main() {
   mkdirSync(OUT_DIR, { recursive: true })
-  const profile = mkdtempSync(join(tmpdir(), 'nav-font-'))
-  const proc = spawn(
-    EDGE,
-    ['--headless=new', `--remote-debugging-port=${PORT}`, `--user-data-dir=${profile}`, '--no-first-run', '--disable-extensions', 'about:blank'],
-    { stdio: 'ignore' },
-  )
-  const wsUrl = await poll(
-    async () => {
-      const list = await (await fetch(`http://127.0.0.1:${PORT}/json/list`)).json()
-      return list.find((t) => t.type === 'page' && t.webSocketDebuggerUrl)?.webSocketDebuggerUrl
-    },
-    20000,
-    'devtools',
-  )
-  const ws = new WebSocket(wsUrl)
-  await new Promise((res, rej) => {
-    ws.addEventListener('open', res, { once: true })
-    ws.addEventListener('error', () => rej(new Error('ws error')), { once: true })
-  })
-  let seq = 0
-  const pending = new Map()
-  ws.addEventListener('message', (e) => {
-    const m = JSON.parse(e.data)
-    const p = pending.get(m.id)
-    if (!p) return
-    pending.delete(m.id)
-    m.error ? p.reject(new Error(JSON.stringify(m.error))) : p.resolve(m.result)
-  })
+  let profile
+  let proc
+  let ws
+
+  try {
+    profile = mkdtempSync(join(tmpdir(), 'nav-font-'))
+    proc = spawn(
+      EDGE,
+      ['--headless=new', `--remote-debugging-port=${PORT}`, `--user-data-dir=${profile}`, '--no-first-run', '--disable-extensions', 'about:blank'],
+      { stdio: 'ignore' },
+    )
+    const wsUrl = await poll(
+      async () => {
+        const list = await (await fetch(`http://127.0.0.1:${PORT}/json/list`)).json()
+        return list.find((t) => t.type === 'page' && t.webSocketDebuggerUrl)?.webSocketDebuggerUrl
+      },
+      20000,
+      'devtools',
+    )
+    ws = new WebSocket(wsUrl)
+    await new Promise((res, rej) => {
+      ws.addEventListener('open', res, { once: true })
+      ws.addEventListener('error', () => rej(new Error('ws error')), { once: true })
+    })
+    let seq = 0
+    const pending = new Map()
+    ws.addEventListener('message', (e) => {
+      const m = JSON.parse(e.data)
+      const p = pending.get(m.id)
+      if (!p) return
+      pending.delete(m.id)
+      if (m.error) p.reject(new Error(JSON.stringify(m.error)))
+      else p.resolve(m.result)
+    })
   const send = (method, params = {}) =>
     new Promise((resolve, reject) => {
       const id = ++seq
@@ -300,19 +306,22 @@ async function main() {
   await sleep(300)
   await shot('4-design-light')
 
-  writeFileSync(join(OUT_DIR, 'report.json'), JSON.stringify({ appUrl: APP_URL, at: new Date().toISOString(), results }, null, 2))
-  const failed = results.filter((r) => !r.ok)
-  console.log(`\n${results.length - failed.length}/${results.length} 通过，产物：${OUT_DIR}`)
-  if (failed.length) process.exitCode = 1
-
-  ws.close()
-  // Edge 会派生子进程，只杀父进程会留下仍占着调试端口的旧实例，下次运行会连到旧数据
-  if (process.platform === 'win32') spawnSync('taskkill', ['/pid', String(proc.pid), '/T', '/F'], { stdio: 'ignore' })
-  else proc.kill()
-  await sleep(300)
-  try {
-    rmSync(profile, { recursive: true, force: true })
-  } catch {}
+    writeFileSync(join(OUT_DIR, 'report.json'), JSON.stringify({ appUrl: APP_URL, at: new Date().toISOString(), results }, null, 2))
+    const failed = results.filter((r) => !r.ok)
+    console.log(`\n${results.length - failed.length}/${results.length} 通过，产物：${OUT_DIR}`)
+    if (failed.length) process.exitCode = 1
+  } finally {
+    try { ws?.close() } catch {}
+    try {
+      // Edge 会派生子进程，只杀父进程会留下仍占着调试端口的旧实例，下次运行会连到旧数据
+      if (proc?.pid && process.platform === 'win32') spawnSync('taskkill', ['/pid', String(proc.pid), '/T', '/F'], { stdio: 'ignore' })
+    } catch {}
+    try { proc?.kill() } catch {}
+    await sleep(300)
+    try {
+      if (profile) rmSync(profile, { recursive: true, force: true })
+    } catch {}
+  }
 }
 
 main().catch((e) => {
