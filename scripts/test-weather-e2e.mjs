@@ -6,7 +6,7 @@
  * 4. 验证「测试接口」功能连通性与数据解析
  * 5. 产出可验证与复现的工件 (截图与报告 JSON)
  */
-import { spawn } from 'node:child_process'
+import { spawn, spawnSync } from 'node:child_process'
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -65,44 +65,6 @@ async function poll(fn, timeoutMs, label) {
 
 async function main() {
   mkdirSync(OUT_DIR, { recursive: true })
-  console.log(`[E2E] 启动本地 Vite 开发服务器 (端口 ${APP_PORT})...`)
-
-  const isWindows = process.platform === 'win32'
-  const viteCmd = isWindows ? 'npx.cmd' : 'npx'
-  const vite = spawn(viteCmd, ['vite', '--host', '127.0.0.1', '--port', String(APP_PORT), '--strictPort'], {
-    stdio: 'ignore',
-    shell: isWindows,
-  })
-
-  // 等待 Vite 就绪
-  await poll(async () => {
-    try {
-      const res = await fetch(APP_URL)
-      return res.ok
-    } catch {
-      return false
-    }
-  }, 20000, 'Vite dev server start')
-
-  console.log(`[E2E] Vite 运行就绪: ${APP_URL}`)
-
-  const profile = mkdtempSync(join(tmpdir(), 'nav-weather-test-'))
-  const browser = spawn(
-    EDGE,
-    [
-      '--headless=new',
-      `--remote-debugging-port=${DEBUG_PORT}`,
-      `--user-data-dir=${profile}`,
-      `--proxy-server=${PROXY}`,
-      '--proxy-bypass-list=127.0.0.1;localhost',
-      '--no-first-run',
-      '--no-default-browser-check',
-      '--disable-extensions',
-      'about:blank',
-    ],
-    { stdio: 'ignore' },
-  )
-
   const report = {
     timestamp: new Date().toISOString(),
     steps: [],
@@ -110,7 +72,50 @@ async function main() {
     success: false,
   }
 
+  let vite = null
+  let profile = null
+  let browser = null
+  let ws = null
+
   try {
+    console.log(`[E2E] 启动本地 Vite 开发服务器 (端口 ${APP_PORT})...`)
+
+    const isWindows = process.platform === 'win32'
+    const viteCmd = isWindows ? 'npx.cmd' : 'npx'
+    vite = spawn(viteCmd, ['vite', '--host', '127.0.0.1', '--port', String(APP_PORT), '--strictPort'], {
+      stdio: 'ignore',
+      shell: isWindows,
+    })
+
+    // 等待 Vite 就绪
+    await poll(async () => {
+      try {
+        const res = await fetch(APP_URL)
+        return res.ok
+      } catch {
+        return false
+      }
+    }, 20000, 'Vite dev server start')
+
+    console.log(`[E2E] Vite 运行就绪: ${APP_URL}`)
+
+    profile = mkdtempSync(join(tmpdir(), 'nav-weather-test-'))
+    browser = spawn(
+      EDGE,
+      [
+        '--headless=new',
+        `--remote-debugging-port=${DEBUG_PORT}`,
+        `--user-data-dir=${profile}`,
+        `--proxy-server=${PROXY}`,
+        '--proxy-bypass-list=127.0.0.1;localhost',
+        '--no-first-run',
+        '--no-default-browser-check',
+        '--disable-extensions',
+        'about:blank',
+      ],
+      { stdio: 'ignore' },
+    )
+
     const target = await poll(
       async () => {
         const list = await (await fetch(`http://127.0.0.1:${DEBUG_PORT}/json/list`)).json()
@@ -120,7 +125,7 @@ async function main() {
       'Edge DevTools connection',
     )
 
-    const ws = new WebSocket(target)
+    ws = new WebSocket(target)
     await new Promise((res, rej) => {
       ws.addEventListener('open', res, { once: true })
       ws.addEventListener('error', () => rej(new Error('WebSocket connection failed')), { once: true })
@@ -309,11 +314,23 @@ async function main() {
     console.log(`生成工件目录: ${OUT_DIR}`)
     console.log(`========================================\n`)
   } finally {
-    writeFileSync(join(OUT_DIR, 'report.json'), JSON.stringify(report, null, 2))
-    browser.kill()
-    vite.kill()
+    try { writeFileSync(join(OUT_DIR, 'report.json'), JSON.stringify(report, null, 2)) } catch {}
+    try { ws?.close() } catch {}
     try {
-      rmSync(profile, { recursive: true, force: true })
+      if (browser?.pid && process.platform === 'win32') {
+        spawnSync('taskkill', ['/pid', String(browser.pid), '/T', '/F'], { stdio: 'ignore' })
+      }
+    } catch {}
+    try { browser?.kill() } catch {}
+    try {
+      if (vite?.pid && process.platform === 'win32') {
+        spawnSync('taskkill', ['/pid', String(vite.pid), '/T', '/F'], { stdio: 'ignore' })
+      }
+    } catch {}
+    try { vite?.kill() } catch {}
+    await sleep(300)
+    try {
+      if (profile) rmSync(profile, { recursive: true, force: true })
     } catch {}
   }
 }

@@ -11,7 +11,7 @@
  *   npx vite --host 127.0.0.1 --port 5199 --strictPort
  *   node scripts/check-icon-picker.mjs
  */
-import { spawn } from 'node:child_process'
+import { spawn, spawnSync } from 'node:child_process'
 import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -65,68 +65,72 @@ async function poll(fn, timeoutMs, label) {
 }
 
 async function main() {
-  const profile = mkdtempSync(join(tmpdir(), 'nav-icon-'))
-  const proc = spawn(
-    EDGE,
-    [
-      '--headless=new',
-      `--remote-debugging-port=${PORT}`,
-      `--user-data-dir=${profile}`,
-      '--no-first-run',
-      '--no-default-browser-check',
-      '--disable-extensions',
-      'about:blank',
-    ],
-    { stdio: 'ignore' },
-  )
-
   const results = []
   const check = (name, ok, detail = '') => {
     results.push(ok)
     console.log(`${ok ? 'PASS' : 'FAIL'}  ${name}${detail ? `  — ${detail}` : ''}`)
   }
 
-  const target = await poll(
-    async () => {
-      const list = await (await fetch(`http://127.0.0.1:${PORT}/json/list`)).json()
-      return list.find((t) => t.type === 'page' && t.webSocketDebuggerUrl)?.webSocketDebuggerUrl
-    },
-    20000,
-    'devtools',
-  )
-  const ws = new WebSocket(target)
-  await new Promise((res, rej) => {
-    ws.addEventListener('open', res, { once: true })
-    ws.addEventListener('error', () => rej(new Error('ws error')), { once: true })
-  })
-  const cdp = new Cdp(ws)
-  await cdp.send('Page.enable')
-  await cdp.send('Runtime.enable')
-
-  const evaluate = async (expression) => {
-    const r = await cdp.send('Runtime.evaluate', {
-      expression,
-      awaitPromise: true,
-      returnByValue: true,
-      userGesture: true,
-    })
-    if (r.exceptionDetails) {
-      throw new Error(`页面异常: ${r.exceptionDetails.exception?.description}`)
-    }
-    return r.result.value
-  }
-
-  const setInput = (selector, value) =>
-    evaluate(`(() => {
-      const el = document.querySelector(${JSON.stringify(selector)})
-      if (!el) return false
-      const proto = el.tagName === 'TEXTAREA' ? HTMLTextAreaElement.prototype : HTMLInputElement.prototype
-      Object.getOwnPropertyDescriptor(proto, 'value').set.call(el, ${JSON.stringify(value)})
-      el.dispatchEvent(new Event('input', { bubbles: true }))
-      return true
-    })()`)
+  let profile
+  let proc
+  let ws
 
   try {
+    profile = mkdtempSync(join(tmpdir(), 'nav-icon-'))
+    proc = spawn(
+      EDGE,
+      [
+        '--headless=new',
+        `--remote-debugging-port=${PORT}`,
+        `--user-data-dir=${profile}`,
+        '--no-first-run',
+        '--no-default-browser-check',
+        '--disable-extensions',
+        'about:blank',
+      ],
+      { stdio: 'ignore' },
+    )
+
+    const target = await poll(
+      async () => {
+        const list = await (await fetch(`http://127.0.0.1:${PORT}/json/list`)).json()
+        return list.find((t) => t.type === 'page' && t.webSocketDebuggerUrl)?.webSocketDebuggerUrl
+      },
+      20000,
+      'devtools',
+    )
+    ws = new WebSocket(target)
+    await new Promise((res, rej) => {
+      ws.addEventListener('open', res, { once: true })
+      ws.addEventListener('error', () => rej(new Error('ws error')), { once: true })
+    })
+    const cdp = new Cdp(ws)
+    await cdp.send('Page.enable')
+    await cdp.send('Runtime.enable')
+
+    const evaluate = async (expression) => {
+      const r = await cdp.send('Runtime.evaluate', {
+        expression,
+        awaitPromise: true,
+        returnByValue: true,
+        userGesture: true,
+      })
+      if (r.exceptionDetails) {
+        throw new Error(`页面异常: ${r.exceptionDetails.exception?.description}`)
+      }
+      return r.result.value
+    }
+
+    const setInput = (selector, value) =>
+      evaluate(`(() => {
+        const el = document.querySelector(${JSON.stringify(selector)})
+        if (!el) return false
+        const proto = el.tagName === 'TEXTAREA' ? HTMLTextAreaElement.prototype : HTMLInputElement.prototype
+        Object.getOwnPropertyDescriptor(proto, 'value').set.call(el, ${JSON.stringify(value)})
+        el.dispatchEvent(new Event('input', { bubbles: true }))
+        return true
+      })()`)
+
     await cdp.send('Page.navigate', { url: APP_URL })
     await poll(
       () =>
@@ -284,11 +288,16 @@ async function main() {
     console.log(`\n${results.length - failed}/${results.length} 通过`)
     if (failed) process.exitCode = 1
   } finally {
-    ws.close()
-    proc.kill()
+    try { ws?.close() } catch {}
+    try {
+      if (proc?.pid && process.platform === 'win32') {
+        spawnSync('taskkill', ['/pid', String(proc.pid), '/T', '/F'], { stdio: 'ignore' })
+      }
+    } catch {}
+    try { proc?.kill() } catch {}
     await sleep(300)
     try {
-      rmSync(profile, { recursive: true, force: true })
+      if (profile) rmSync(profile, { recursive: true, force: true })
     } catch {}
   }
 }

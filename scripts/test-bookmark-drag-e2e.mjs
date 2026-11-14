@@ -1,7 +1,7 @@
 /**
  * 二级分类书签真实鼠标拖拽与排序 E2E 验证脚本
  */
-import { spawn } from 'node:child_process'
+import { spawn, spawnSync } from 'node:child_process'
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -60,25 +60,10 @@ async function poll(fn, timeoutMs, label) {
 
 async function main() {
   mkdirSync(OUT_DIR, { recursive: true })
-  console.log('=== 1. 启动 Vite 本地服务器 (端口: ' + APP_PORT + ') ===')
-
-  const vite = spawn('npx.cmd', ['vite', '--host', '127.0.0.1', '--port', String(APP_PORT), '--strictPort'], {
-    shell: true,
-    stdio: 'ignore',
-  })
-
-  await poll(async () => {
-    try {
-      const res = await fetch(`${APP_URL}/`)
-      return res.ok
-    } catch {
-      return false
-    }
-  }, 20000, 'Vite dev server')
-  console.log(`Vite 前端服务就绪: ${APP_URL}\n`)
-
+  let vite = null
   let proc = null
   let profile = null
+  let ws = null
   const results = []
   function check(name, ok, detail = '') {
     results.push({ name, ok, detail })
@@ -86,6 +71,23 @@ async function main() {
   }
 
   try {
+    console.log('=== 1. 启动 Vite 本地服务器 (端口: ' + APP_PORT + ') ===')
+
+    vite = spawn('npx.cmd', ['vite', '--host', '127.0.0.1', '--port', String(APP_PORT), '--strictPort'], {
+      shell: true,
+      stdio: 'ignore',
+    })
+
+    await poll(async () => {
+      try {
+        const res = await fetch(`${APP_URL}/`)
+        return res.ok
+      } catch {
+        return false
+      }
+    }, 20000, 'Vite dev server')
+    console.log(`Vite 前端服务就绪: ${APP_URL}\n`)
+
     console.log('=== 2. 启动 Headless Edge 浏览器验证二级分类书签拖拽排序 ===')
     profile = mkdtempSync(join(tmpdir(), 'nav-subbookmark-drag-'))
     proc = spawn(
@@ -112,7 +114,7 @@ async function main() {
       20000,
       'devtools',
     )
-    const ws = new WebSocket(target)
+    ws = new WebSocket(target)
     await new Promise((res, rej) => {
       ws.addEventListener('open', res, { once: true })
       ws.addEventListener('error', () => rej(new Error('ws error')), { once: true })
@@ -361,10 +363,20 @@ async function main() {
     console.log(`\n已保存端到端视觉验证截图: ${shotPath}`)
 
   } finally {
-    if (proc) proc.kill('SIGKILL')
-    if (vite) {
-      try { process.kill(vite.pid) } catch {}
-    }
+    try { ws?.close() } catch {}
+    try {
+      if (proc?.pid && process.platform === 'win32') {
+        spawnSync('taskkill', ['/pid', String(proc.pid), '/T', '/F'], { stdio: 'ignore' })
+      }
+    } catch {}
+    try { proc?.kill('SIGKILL') } catch {}
+    try {
+      if (vite?.pid && process.platform === 'win32') {
+        spawnSync('taskkill', ['/pid', String(vite.pid), '/T', '/F'], { stdio: 'ignore' })
+      }
+    } catch {}
+    try { vite?.kill() } catch {}
+    await sleep(300)
     try {
       if (profile) rmSync(profile, { recursive: true, force: true })
     } catch {}
