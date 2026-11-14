@@ -87,57 +87,61 @@ export function PomodoroFullscreen({ timer, open, onClose, accentColor, taskText
 
   return createPortal(
     <div data-testid="pomodoro-fullscreen" role="dialog" aria-modal="true" aria-label="全屏专注"
-      className="fixed inset-0 z-[80] flex flex-col items-center justify-center gap-[3vh] overflow-hidden bg-neutral-50 px-6 text-neutral-900 dark:bg-neutral-950 dark:text-neutral-50">
-      <div aria-hidden className="pointer-events-none absolute inset-0 opacity-[0.08] dark:opacity-[0.14]" style={{ background: `radial-gradient(circle at 50% 45%, ${modeColor}, transparent 60%)` }} />
+      className="fixed inset-0 z-[80] flex flex-col overflow-y-auto bg-neutral-50 px-6 py-4 text-neutral-900 dark:bg-neutral-950 dark:text-neutral-50">
+      <div aria-hidden className="pointer-events-none fixed inset-0 opacity-[0.08] dark:opacity-[0.14]" style={{ background: `radial-gradient(circle at 50% 45%, ${modeColor}, transparent 60%)` }} />
 
-      <button type="button" onClick={onClose} aria-label="退出全屏专注" title="退出全屏 (Esc)"
-        className="absolute right-5 top-5 flex items-center gap-1.5 rounded-xl border border-black/10 bg-white/70 px-3 py-2 text-xs font-medium text-neutral-600 backdrop-blur transition hover:bg-white dark:border-white/10 dark:bg-white/5 dark:text-neutral-300 dark:hover:bg-white/10 focus-visible:outline-2 focus-visible:outline-orange-500">
-        <Minimize2 className="h-4 w-4" />
-        <span>退出全屏</span>
-      </button>
-
-      <div className="relative flex items-center gap-2 text-sm font-semibold tracking-wide sm:text-base" style={{ color: modeColor }}>
-        <span className="inline-block h-2 w-2 rounded-full" style={{ backgroundColor: modeColor }} />
-        <span data-testid="pomodoro-fullscreen-mode">{POMODORO_LABELS[timer.mode]} · {timer.preferences.durations[timer.mode]} 分钟</span>
+      <div className="relative z-10 flex w-full shrink-0 justify-end">
+        <button type="button" onClick={onClose} aria-label="退出全屏专注" title="退出全屏 (Esc)"
+          className="flex items-center gap-1.5 rounded-xl border border-black/10 bg-white/70 px-3 py-2 text-xs font-medium text-neutral-600 backdrop-blur transition hover:bg-white dark:border-white/10 dark:bg-white/5 dark:text-neutral-300 dark:hover:bg-white/10 focus-visible:outline-2 focus-visible:outline-orange-500">
+          <Minimize2 className="h-4 w-4" />
+          <span>退出全屏</span>
+        </button>
       </div>
 
-      <div className="relative aspect-square w-[min(72vw,62vh,560px)]">
-        <svg className="h-full w-full -rotate-90" viewBox="0 0 100 100" aria-hidden>
-          <circle cx="50" cy="50" r="46" fill="none" strokeWidth="2.5" className="stroke-black/10 dark:stroke-white/10" />
-          <circle cx="50" cy="50" r="46" fill="none" strokeWidth="2.5" strokeLinecap="round" style={{ stroke: modeColor }}
-            strokeDasharray={C} strokeDashoffset={C * (1 - progress)} className="transition-[stroke-dashoffset] duration-300" />
-        </svg>
-        <div className="absolute inset-0 flex flex-col items-center justify-center">
-          <span data-testid="pomodoro-fullscreen-time" role="timer" aria-live="off"
-            className="font-mono font-bold tabular-nums leading-none tracking-tight text-[min(17vw,15vh,9rem)]">
-            {formatTime(timer.timeLeft)}
-          </span>
-          <span className="mt-[1.5vh] text-sm text-neutral-500 dark:text-neutral-400 sm:text-base">{statusText}</span>
+      <div className="relative my-auto flex w-full flex-col items-center gap-3 py-2 sm:gap-[3vh]">
+        <div className="relative flex items-center gap-2 text-sm font-semibold tracking-wide sm:text-base" style={{ color: modeColor }}>
+          <span className="inline-block h-2 w-2 rounded-full" style={{ backgroundColor: modeColor }} />
+          <span data-testid="pomodoro-fullscreen-mode">{POMODORO_LABELS[timer.mode]} · {timer.preferences.durations[timer.mode]} 分钟</span>
         </div>
-      </div>
 
-      {taskText && (
-        <p data-testid="pomodoro-fullscreen-task" className="relative flex max-w-[min(90vw,40rem)] items-center gap-2 text-sm text-neutral-600 dark:text-neutral-300 sm:text-base">
-          <Target className="h-4 w-4 shrink-0" style={{ color: accentColor }} />
-          <span className="truncate">{taskText}</span>
+        <div className="relative aspect-square w-[min(72vw,52vh,560px)]">
+          <svg className="h-full w-full -rotate-90" viewBox="0 0 100 100" aria-hidden>
+            <circle cx="50" cy="50" r="46" fill="none" strokeWidth="2.5" className="stroke-black/10 dark:stroke-white/10" />
+            <circle cx="50" cy="50" r="46" fill="none" strokeWidth="2.5" strokeLinecap="round" style={{ stroke: modeColor }}
+              strokeDasharray={C} strokeDashoffset={C * (1 - progress)} className="transition-[stroke-dashoffset] duration-300" />
+          </svg>
+          <div className="absolute inset-0 flex flex-col items-center justify-center">
+            <span data-testid="pomodoro-fullscreen-time" role="timer" aria-live="off"
+              className="font-mono font-bold tabular-nums leading-none tracking-tight text-[min(17vw,15vh,9rem)]">
+              {formatTime(timer.timeLeft)}
+            </span>
+            <span className="mt-[1.5vh] text-sm text-neutral-500 dark:text-neutral-400 sm:text-base">{statusText}</span>
+          </div>
+        </div>
+
+        {taskText && (
+          <p data-testid="pomodoro-fullscreen-task" className="relative flex max-w-[min(90vw,40rem)] items-center gap-2 text-sm text-neutral-600 dark:text-neutral-300 sm:text-base">
+            <Target className="h-4 w-4 shrink-0" style={{ color: accentColor }} />
+            <span className="truncate">{taskText}</span>
+          </p>
+        )}
+
+        <div className="relative flex items-center gap-3">
+          <button ref={primary} type="button" onClick={timer.toggle} data-testid="pomodoro-fullscreen-toggle"
+            style={{ backgroundColor: timer.isRunning ? undefined : modeColor }}
+            className={`flex min-w-32 items-center justify-center gap-2 rounded-2xl px-6 py-3 text-sm font-semibold shadow-lg transition hover:opacity-90 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-orange-500 ${timer.isRunning ? 'bg-neutral-700 text-white' : timer.mode === 'work' ? 'text-on-accent' : 'text-white'}`}>
+            {timer.isRunning ? <><Pause className="h-4 w-4" />暂停</> : <><Play className="h-4 w-4" />开始</>}
+          </button>
+          <button type="button" onClick={timer.reset} aria-label="重置计时" title="重置计时"
+            className="flex h-11 w-11 items-center justify-center rounded-2xl border border-black/10 bg-white/70 text-neutral-600 transition hover:bg-white dark:border-white/10 dark:bg-white/5 dark:text-neutral-300 dark:hover:bg-white/10 focus-visible:outline-2 focus-visible:outline-orange-500">
+            <RotateCcw className="h-4 w-4" />
+          </button>
+        </div>
+
+        <p className="relative px-4 text-center text-xs text-neutral-500 dark:text-neutral-400">
+          今日已完成 {timer.todayCount} 个番茄（{timer.todayMinutes} 分钟） · 空格 开始/暂停 · Esc 退出
         </p>
-      )}
-
-      <div className="relative flex items-center gap-3">
-        <button ref={primary} type="button" onClick={timer.toggle} data-testid="pomodoro-fullscreen-toggle"
-          style={{ backgroundColor: timer.isRunning ? undefined : modeColor }}
-          className={`flex min-w-32 items-center justify-center gap-2 rounded-2xl px-6 py-3 text-sm font-semibold shadow-lg transition hover:opacity-90 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-orange-500 ${timer.isRunning ? 'bg-neutral-700 text-white' : timer.mode === 'work' ? 'text-on-accent' : 'text-white'}`}>
-          {timer.isRunning ? <><Pause className="h-4 w-4" />暂停</> : <><Play className="h-4 w-4" />开始</>}
-        </button>
-        <button type="button" onClick={timer.reset} aria-label="重置计时" title="重置计时"
-          className="flex h-11 w-11 items-center justify-center rounded-2xl border border-black/10 bg-white/70 text-neutral-600 transition hover:bg-white dark:border-white/10 dark:bg-white/5 dark:text-neutral-300 dark:hover:bg-white/10 focus-visible:outline-2 focus-visible:outline-orange-500">
-          <RotateCcw className="h-4 w-4" />
-        </button>
       </div>
-
-      <p className="relative px-4 text-center text-xs text-neutral-500 dark:text-neutral-400">
-        今日已完成 {timer.todayCount} 个番茄（{timer.todayMinutes} 分钟） · 空格 开始/暂停 · Esc 退出
-      </p>
     </div>,
     document.body,
   )

@@ -36,7 +36,6 @@ type Props = {
   bookmarks: Bookmark[]
   isSortMode: boolean
   draggingId?: string | null
-  cardOpacity: number
   settings: Settings
   cachedIcons?: Record<string, string>
   failedDomains?: Record<string, boolean>
@@ -49,7 +48,6 @@ type Props = {
   onContextMenuBookmark: (bookmark: Bookmark, x: number, y: number) => void
   onOpenBookmarkStyle: () => void
   onUpdateSettings?: (values: Partial<Settings>) => void
-  onRecordVisit?: (link: { title: string; url: string; iconUrl?: string }) => void
 }
 
 const HELP_ITEMS = [
@@ -105,7 +103,6 @@ function CategoryTabItem({
   active,
   isSortMode,
   draggingId,
-  highlightColor,
   onSelect,
   onContextMenu,
   onLongPress,
@@ -114,7 +111,6 @@ function CategoryTabItem({
   active: boolean
   isSortMode?: boolean
   draggingId?: string | null
-  highlightColor?: string
   onSelect: () => void
   onContextMenu: (e: React.MouseEvent) => void
   onLongPress?: (rect: DOMRect | null, x: number, y: number) => void
@@ -147,10 +143,10 @@ function CategoryTabItem({
        setNodeRef(node)
        buttonRef.current = node
      }}
-     type="button"
-     data-active={active}
-     style={{
-       backgroundColor: active ? (highlightColor || '#ff6900') : undefined,
+      type="button"
+      data-active={active}
+      style={{
+        backgroundColor: active ? 'var(--color-orange-500)' : undefined,
         transform: !isDragging && isDraggingThisType ? CSS.Translate.toString(transform) : undefined,
         transition: !isDragging && isDraggingThisType ? transition : undefined,
         opacity: isDragging ? 0.3 : 1,
@@ -187,7 +183,6 @@ function BookmarkCardItem({
   cachedIcon,
   isFailedDomain,
   onContextMenu,
-  onRecordVisit,
 }: {
   bookmark: Bookmark
   isSortMode: boolean
@@ -195,7 +190,6 @@ function BookmarkCardItem({
   cachedIcon?: string
   isFailedDomain?: boolean
   onContextMenu: (x: number, y: number) => void
-  onRecordVisit?: (link: { title: string; url: string; iconUrl?: string }) => void
 }) {
   const { attributes, listeners, setNodeRef, transform, transition, isDragging } = useSortable({
     id: bookmark.id,
@@ -239,10 +233,16 @@ function BookmarkCardItem({
       {...longPress}
       {...attributes}
       {...listeners}
+      title={(bookmark as { note?: string }).note || undefined}
       onClick={() => {
         if (!isSortMode) {
           window.open(bookmark.url, '_blank', 'noopener,noreferrer')
-          onRecordVisit?.({ title: bookmark.title, url: bookmark.url, iconUrl: bookmark.iconUrl })
+        }
+      }}
+      onKeyDown={(e) => {
+        if (!isSortMode && !e.repeat && (e.key === 'Enter' || e.key === ' ')) {
+          e.preventDefault()
+          window.open(bookmark.url, '_blank', 'noopener,noreferrer')
         }
       }}
       onContextMenu={(e) => {
@@ -306,7 +306,6 @@ export function MainCategoryCard({
   onContextMenuBookmark,
   onOpenBookmarkStyle,
   onUpdateSettings,
-  onRecordVisit,
 }: Props) {
   const [addingCat, setAddingCat] = useState(false)
   const [newCatName, setNewCatName] = useState('')
@@ -365,6 +364,25 @@ export function MainCategoryCard({
     return () => document.removeEventListener('mousedown', handleClickOutside)
   }, [])
 
+  const anyOverlayOpen = Boolean(
+    editingCategory || selectedHelp || showHelpMenu || showLayoutMenu || categoryContextMenu,
+  )
+  useEffect(() => {
+    if (!anyOverlayOpen) return
+    function handleKeyDown(e: KeyboardEvent) {
+      if (e.key !== 'Escape') return
+      if (editingCategory) setEditingCategory(null)
+      else if (selectedHelp) setSelectedHelp(null)
+      else {
+        setShowHelpMenu(false)
+        setShowLayoutMenu(false)
+        setCategoryContextMenu(null)
+      }
+    }
+    document.addEventListener('keydown', handleKeyDown)
+    return () => document.removeEventListener('keydown', handleKeyDown)
+  }, [anyOverlayOpen, editingCategory, selectedHelp])
+
   const isFavActive = activeCategoryId === 'cat-fav'
 
   const cardRadius =
@@ -413,7 +431,6 @@ export function MainCategoryCard({
                 active={activeCategoryId === cat.id}
                 isSortMode={isSortMode}
                 draggingId={draggingId}
-                highlightColor={settings.highlightColor}
                 onSelect={() => onSelectCategory(cat.id)}
                 onContextMenu={(e) => {
                   e.preventDefault()
@@ -450,11 +467,17 @@ export function MainCategoryCard({
                 autoFocus
                 value={newCatName}
                 onChange={(e) => setNewCatName(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === 'Escape') {
+                    setNewCatName('')
+                    setAddingCat(false)
+                  }
+                }}
                 onBlur={() => {
                   setNewCatName('')
                   setAddingCat(false)
                 }}
-               placeholder="新分类"
+                placeholder="新分类"
                 className="w-20 rounded-full border border-neutral-300 dark:border-neutral-700 bg-white dark:bg-neutral-800 text-neutral-800 dark:text-neutral-100 px-2.5 py-0.5 text-xs outline-none focus:border-orange-500"
              />
            </form>
@@ -524,7 +547,7 @@ export function MainCategoryCard({
 
           {/* Dropdown 1: Help Menu (Image #1) */}
           {showHelpMenu && (
-            <div className="absolute right-0 sm:right-20 top-8 z-50 w-56 max-w-[calc(100vw-2rem)] rounded-2xl border border-neutral-100 dark:border-neutral-800 bg-white dark:bg-[#18181b] p-1.5 text-xs shadow-2xl backdrop-blur-md">
+            <div className="nav-dialog absolute right-0 sm:right-20 top-8 z-50 w-56 max-w-[calc(100vw-2rem)] rounded-2xl border border-neutral-100 dark:border-neutral-800 bg-white dark:bg-[#18181b] p-1.5 text-xs shadow-2xl backdrop-blur-md">
               <div className="divide-y divide-neutral-100 dark:divide-neutral-800">
                 <div className="py-1">
                   <button
@@ -579,7 +602,7 @@ export function MainCategoryCard({
 
           {/* Dropdown 2: Layout / "网址样式" (Comment 8 & Attached Image 8) */}
           {showLayoutMenu && (
-            <div className="absolute right-0 sm:right-6 top-8 z-50 w-[min(18rem,calc(100vw-2rem))] sm:w-72 rounded-2xl border border-neutral-100 dark:border-neutral-800 bg-white dark:bg-[#18181b] p-4 text-xs shadow-2xl backdrop-blur-md text-neutral-800 dark:text-neutral-200">
+            <div className="nav-dialog absolute right-0 sm:right-6 top-8 z-50 w-[min(18rem,calc(100vw-2rem))] sm:w-72 max-h-[75vh] overflow-y-auto rounded-2xl border border-neutral-100 dark:border-neutral-800 bg-white dark:bg-[#18181b] p-4 text-xs shadow-2xl backdrop-blur-md text-neutral-800 dark:text-neutral-200">
               <div className="flex items-center justify-between pb-2 font-medium text-neutral-800 dark:text-neutral-100 text-sm">
                 <span>网址样式</span>
               </div>
@@ -590,6 +613,9 @@ export function MainCategoryCard({
                   <span className="font-medium text-neutral-800 dark:text-neutral-200 text-sm">显示图标</span>
                   <button
                     type="button"
+                    role="switch"
+                    aria-checked={settings.showBookmarkIcon !== false}
+                    aria-label="显示图标"
                     onClick={() =>
                       onUpdateSettings?.({
                         showBookmarkIcon: settings.showBookmarkIcon === false ? true : false,
@@ -645,6 +671,7 @@ export function MainCategoryCard({
                     <div className="flex items-center gap-1.5 ml-auto">
                       <button
                         type="button"
+                        aria-label="减少列数"
                         onClick={() =>
                           onUpdateSettings?.({
                             manualColumns: Math.max(3, (settings.manualColumns || 7) - 1),
@@ -659,6 +686,7 @@ export function MainCategoryCard({
                       </span>
                       <button
                         type="button"
+                        aria-label="增加列数"
                         onClick={() =>
                           onUpdateSettings?.({
                             manualColumns: Math.min(12, (settings.manualColumns || 7) + 1),
@@ -772,7 +800,6 @@ export function MainCategoryCard({
                   cachedIcon={cachedIcons?.[hostnameOf(bookmark.url)]}
                   isFailedDomain={failedDomains?.[hostnameOf(bookmark.url)]}
                   onContextMenu={(x, y) => onContextMenuBookmark(bookmark, x, y)}
-                  onRecordVisit={onRecordVisit}
                 />
               ))}
             </div>
@@ -782,8 +809,17 @@ export function MainCategoryCard({
 
       {/* Help Detail Modal */}
       {selectedHelp && createPortal(
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4 backdrop-blur-sm">
-          <div className="nav-dialog w-full max-w-sm rounded-2xl bg-white dark:bg-[#18181b] border border-neutral-100 dark:border-neutral-800 p-5 shadow-2xl text-neutral-800 dark:text-neutral-200 animate-in fade-in zoom-in-95 duration-150">
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4 backdrop-blur-sm"
+          onClick={() => setSelectedHelp(null)}
+        >
+          <div
+            role="dialog"
+            aria-modal="true"
+            aria-label={selectedHelp.title}
+            onClick={(e) => e.stopPropagation()}
+            className="nav-dialog w-full max-w-sm rounded-2xl bg-white dark:bg-[#18181b] border border-neutral-100 dark:border-neutral-800 p-5 shadow-2xl text-neutral-800 dark:text-neutral-200 animate-in fade-in zoom-in-95 duration-150"
+          >
             <div className="flex items-center justify-between border-b border-neutral-100 dark:border-neutral-800 pb-3">
               <div className="flex items-center gap-2 font-semibold text-neutral-800 dark:text-neutral-100 text-sm">
                 <Info className="h-4 w-4 text-orange-500" />
@@ -791,6 +827,7 @@ export function MainCategoryCard({
               </div>
               <button
                 type="button"
+                aria-label="关闭"
                 onClick={() => setSelectedHelp(null)}
                 className="text-neutral-400 dark:text-neutral-500 hover:text-neutral-700 dark:hover:text-neutral-200"
               >
@@ -815,12 +852,32 @@ export function MainCategoryCard({
 
       {/* Edit Category Modal */}
       {editingCategory && createPortal(
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4 backdrop-blur-sm">
-          <div className="nav-dialog w-full max-w-xs rounded-2xl bg-white dark:bg-[#18181b] p-5 shadow-2xl border border-neutral-100 dark:border-neutral-800 text-neutral-800 dark:text-neutral-200 animate-in fade-in zoom-in-95 duration-150">
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4 backdrop-blur-sm"
+          onClick={() => setEditingCategory(null)}
+        >
+          <form
+            role="dialog"
+            aria-modal="true"
+            aria-label="编辑分类"
+            onClick={(e) => e.stopPropagation()}
+            onSubmit={(e) => {
+              e.preventDefault()
+              if (editCatName.trim() && onUpdateCategory) {
+                onUpdateCategory(editingCategory.id, {
+                  name: editCatName.trim(),
+                  color: editCatColor,
+                })
+              }
+              setEditingCategory(null)
+            }}
+            className="nav-dialog w-full max-w-xs rounded-2xl bg-white dark:bg-[#18181b] p-5 shadow-2xl border border-neutral-100 dark:border-neutral-800 text-neutral-800 dark:text-neutral-200 animate-in fade-in zoom-in-95 duration-150"
+          >
             <div className="flex items-center justify-between border-b border-neutral-100 dark:border-neutral-800 pb-3">
               <h3 className="font-semibold text-neutral-800 dark:text-neutral-100 text-sm">编辑分类</h3>
               <button
                 type="button"
+                aria-label="关闭"
                 onClick={() => setEditingCategory(null)}
                 className="text-neutral-400 dark:text-neutral-500 hover:text-neutral-700 dark:hover:text-neutral-200"
               >
@@ -858,6 +915,8 @@ export function MainCategoryCard({
                       <button
                         key={color}
                         type="button"
+                        aria-label={`选择颜色 ${color}`}
+                        aria-pressed={isSelected}
                         onClick={() => setEditCatColor(color)}
                         style={{ backgroundColor: color }}
                         className={`flex h-6 w-6 items-center justify-center rounded-full text-white transition ${
@@ -881,23 +940,14 @@ export function MainCategoryCard({
                 取消
               </button>
               <button
-                type="button"
+                type="submit"
                 disabled={!editCatName.trim()}
-                onClick={() => {
-                  if (editCatName.trim() && onUpdateCategory) {
-                    onUpdateCategory(editingCategory.id, {
-                      name: editCatName.trim(),
-                      color: editCatColor,
-                    })
-                  }
-                  setEditingCategory(null)
-                }}
                 className="rounded-xl bg-orange-500 px-4 py-1.5 font-medium text-on-accent shadow-sm hover:bg-orange-600 disabled:opacity-50"
               >
                 保存
               </button>
             </div>
-          </div>
+          </form>
         </div>
       , document.body)}
 

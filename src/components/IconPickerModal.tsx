@@ -50,6 +50,18 @@ export function IconPickerModal({ currentIconUrl, onSelectIcon, onClose }: Props
   const [tileColor, setTileColor] = useState<string | null>(null)
   const [customInput, setCustomInput] = useState(currentIconUrl || '')
 
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        e.preventDefault()
+        e.stopPropagation()
+        onClose()
+      }
+    }
+    window.addEventListener('keydown', onKey, true)
+    return () => window.removeEventListener('keydown', onKey, true)
+  }, [onClose])
+
   // 图标库较大，打开选择器时才加载。
   useEffect(() => {
     let alive = true
@@ -85,8 +97,17 @@ export function IconPickerModal({ currentIconUrl, onSelectIcon, onClose }: Props
     }`
 
   return createPortal(
-    <div className="fixed inset-0 z-[60] flex items-center justify-center bg-black/40 p-4 backdrop-blur-sm">
-      <div className="nav-dialog flex max-h-[88vh] w-full max-w-lg flex-col rounded-2xl bg-white dark:bg-neutral-900 p-5 text-neutral-800 dark:text-neutral-200 shadow-2xl animate-in fade-in zoom-in-95 duration-150">
+    <div
+      className="fixed inset-0 z-[60] flex items-center justify-center bg-black/40 p-4 backdrop-blur-sm"
+      onClick={onClose}
+    >
+      <div
+        role="dialog"
+        aria-modal="true"
+        aria-label="选择书签图标"
+        onClick={(e) => e.stopPropagation()}
+        className="nav-dialog flex max-h-[88vh] w-full max-w-lg flex-col overflow-hidden rounded-2xl bg-white dark:bg-neutral-900 p-5 text-neutral-800 dark:text-neutral-200 shadow-2xl animate-in fade-in zoom-in-95 duration-150"
+      >
         <div className="flex items-center justify-between border-b border-neutral-100 dark:border-neutral-800 pb-3">
           <div className="flex items-center gap-2">
             <Camera className="h-4 w-4 text-orange-500" />
@@ -105,7 +126,7 @@ export function IconPickerModal({ currentIconUrl, onSelectIcon, onClose }: Props
 
         <div className="mt-3.5 flex-shrink-0 space-y-2.5">
           <div className="flex items-center gap-2">
-            <div className="relative flex-1">
+            <div className="relative min-w-0 flex-1">
               <Search className="absolute left-3 top-2.5 h-3.5 w-3.5 text-neutral-400 dark:text-neutral-500" />
               <input
                 value={search}
@@ -190,7 +211,7 @@ export function IconPickerModal({ currentIconUrl, onSelectIcon, onClose }: Props
           </div>
         </div>
 
-        <div className="mt-3 min-h-[220px] max-h-[340px] flex-1 overflow-y-auto pr-1">
+        <div className="mt-3 min-h-0 max-h-[340px] flex-1 overflow-y-auto pr-1">
           {!catalog ? (
             <div className="flex h-[220px] items-center justify-center text-neutral-500">
               <Loader2 className="h-5 w-5 animate-spin" />
@@ -255,27 +276,30 @@ export function IconPickerModal({ currentIconUrl, onSelectIcon, onClose }: Props
 
         <div className="mt-3.5 flex-shrink-0 border-t border-neutral-100 dark:border-neutral-800 pt-3">
           <span className="mb-1 block text-[11px] font-medium text-neutral-600 dark:text-neutral-300">或输入自定义图片 URL：</span>
-          <div className="flex items-center gap-2">
+          <form
+            className="flex items-center gap-2"
+            onSubmit={(e) => {
+              e.preventDefault()
+              if (customInput.trim()) {
+                onSelectIcon(customInput.trim())
+                onClose()
+              }
+            }}
+          >
             <input
               value={customInput}
               onChange={(e) => setCustomInput(e.target.value)}
               placeholder="https://... 或 data:image/..."
-              className="flex-1 rounded-xl border border-neutral-200 dark:border-neutral-700 bg-neutral-50 dark:bg-neutral-800 px-3 py-1.5 text-xs text-neutral-800 dark:text-neutral-100 outline-none focus:border-orange-500 focus:bg-white dark:focus:bg-neutral-800"
+              className="min-w-0 flex-1 rounded-xl border border-neutral-200 dark:border-neutral-700 bg-neutral-50 dark:bg-neutral-800 px-3 py-1.5 text-xs text-neutral-800 dark:text-neutral-100 outline-none focus:border-orange-500 focus:bg-white dark:focus:bg-neutral-800"
             />
             <button
-              type="button"
-              onClick={() => {
-                if (customInput.trim()) {
-                  onSelectIcon(customInput.trim())
-                  onClose()
-                }
-              }}
+              type="submit"
               disabled={!customInput.trim()}
-              className="rounded-xl bg-orange-500 px-3.5 py-1.5 text-xs font-medium text-on-accent shadow-sm transition hover:bg-orange-600 disabled:opacity-50"
+              className="shrink-0 whitespace-nowrap rounded-xl bg-orange-500 px-3.5 py-1.5 text-xs font-medium text-on-accent shadow-sm transition hover:bg-orange-600 disabled:opacity-50"
             >
               应用
             </button>
-          </div>
+          </form>
         </div>
       </div>
     </div>,

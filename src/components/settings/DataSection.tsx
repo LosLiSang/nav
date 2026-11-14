@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useRef, useState } from 'react'
 import { AlertTriangle, Download, Loader2, RefreshCw, Upload } from 'lucide-react'
 import type { Bookmark, Category, NavData } from '../../types'
 import { Group, Row } from './ui'
@@ -32,6 +32,7 @@ export function DataSection({
 }: DataActions & { onDone: () => void }) {
   const [importing, setImporting] = useState(false)
   const [confirmReset, setConfirmReset] = useState(false)
+  const fileInputRef = useRef<HTMLInputElement>(null)
 
   async function handleExport() {
     downloadJson(await onExportBackup(), `nav-backup-${new Date().toISOString().slice(0, 10)}.json`)
@@ -79,21 +80,29 @@ export function DataSection({
           </Row>
         )}
         <Row label="导入恢复备份" hint="会覆盖当前数据">
-          <label className={`${SECONDARY_BUTTON} cursor-pointer`}>
+          <button
+            type="button"
+            disabled={importing}
+            onClick={() => fileInputRef.current?.click()}
+            className={SECONDARY_BUTTON}
+          >
             {importing ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Upload className="h-3.5 w-3.5" />}
             {importing ? '恢复中…' : '选择文件…'}
-            <input
-              type="file"
-              accept=".json"
-              className="hidden"
-              disabled={importing}
-              onChange={(e) => {
-                const file = e.target.files?.[0]
-                if (file) handleImport(file)
-                e.target.value = ''
-              }}
-            />
-          </label>
+          </button>
+          <input
+            ref={fileInputRef}
+            type="file"
+            accept=".json"
+            tabIndex={-1}
+            aria-hidden="true"
+            className="sr-only"
+            disabled={importing}
+            onChange={(e) => {
+              const file = e.target.files?.[0]
+              if (file) handleImport(file)
+              e.target.value = ''
+            }}
+          />
         </Row>
       </Group>
 

@@ -97,7 +97,6 @@ function SubSectionTabItem({
   isActive,
   isSortMode,
   draggingId,
-  highlightColor = '#ff6900',
   onSelect,
   onContextMenu,
   onLongPress,
@@ -106,7 +105,6 @@ function SubSectionTabItem({
   isActive: boolean
   isSortMode?: boolean
   draggingId?: string | null
-  highlightColor?: string
   onSelect: () => void
   onContextMenu: (e: React.MouseEvent) => void
   onLongPress?: (x: number, y: number) => void
@@ -137,7 +135,7 @@ function SubSectionTabItem({
      type="button"
      data-active={isActive}
      style={{
-      backgroundColor: isActive ? highlightColor : undefined,
+       backgroundColor: isActive ? 'var(--color-orange-500)' : undefined,
         transform: !isDragging && isDraggingThisType ? CSS.Translate.toString(transform) : undefined,
         transition: !isDragging && isDraggingThisType ? transition : undefined,
         opacity: isDragging ? 0.3 : 1,
@@ -196,7 +194,6 @@ function SubCategoryTabItem({
   isSelected,
   isSortMode,
   draggingId,
-  highlightColor = '#ff6900',
   onSelect,
   onContextMenu,
   onLongPress,
@@ -205,7 +202,6 @@ function SubCategoryTabItem({
   isSelected: boolean
   isSortMode?: boolean
   draggingId?: string | null
-  highlightColor?: string
   onSelect: () => void
   onContextMenu: (e: React.MouseEvent) => void
   onLongPress?: (x: number, y: number) => void
@@ -236,8 +232,8 @@ function SubCategoryTabItem({
      type="button"
      data-active={isSelected}
      style={{
-       backgroundColor: isSelected ? `${highlightColor}18` : undefined,
-       color: isSelected ? highlightColor : undefined,
+       backgroundColor: isSelected ? 'color-mix(in srgb, var(--color-orange-500) 10%, transparent)' : undefined,
+       color: isSelected ? 'var(--color-orange-500)' : undefined,
         transform: !isDragging && isDraggingThisType ? CSS.Translate.toString(transform) : undefined,
         transition: !isDragging && isDraggingThisType ? transition : undefined,
         opacity: isDragging ? 0.35 : 1,
@@ -279,7 +275,6 @@ function SubBookmarkItem({
   cachedIcon,
   isFailedDomain,
   onContextMenu,
-  onRecordVisit,
 }: {
   bookmark: Bookmark
   isSortMode?: boolean
@@ -287,7 +282,6 @@ function SubBookmarkItem({
   cachedIcon?: string
   isFailedDomain?: boolean
   onContextMenu: (x: number, y: number) => void
-  onRecordVisit?: (link: { title: string; url: string; iconUrl?: string }) => void
 }) {
   const { attributes, listeners, setNodeRef, transform, transition, isDragging } = useSortable({
     id: bookmark.id,
@@ -329,10 +323,16 @@ function SubBookmarkItem({
       {...longPress}
       {...attributes}
       {...listeners}
+      title={(bookmark as { note?: string }).note || undefined}
       onClick={() => {
         if (!isSortMode) {
           window.open(bookmark.url, '_blank', 'noopener,noreferrer')
-          onRecordVisit?.({ title: bookmark.title, url: bookmark.url, iconUrl: bookmark.iconUrl })
+        }
+      }}
+      onKeyDown={(e) => {
+        if (!isSortMode && !e.repeat && (e.key === 'Enter' || e.key === ' ')) {
+          e.preventDefault()
+          window.open(bookmark.url, '_blank', 'noopener,noreferrer')
         }
       }}
       onContextMenu={(e) => {
@@ -386,7 +386,6 @@ type Props = {
   bookmarks: Bookmark[]
   cachedIcons?: Record<string, string>
   failedDomains?: Record<string, boolean>
-  cardOpacity: number
   settings: Settings
   isSortMode?: boolean
   draggingId?: string | null
@@ -400,7 +399,6 @@ type Props = {
   onDeleteSubCategory: (id: string) => void
   onOpenAddBookmark: (subCategoryId?: string) => void
   onContextMenuBookmark: (bookmark: Bookmark, x: number, y: number) => void
-  onRecordVisit?: (link: { title: string; url: string; iconUrl?: string }) => void
 }
 
 export function SubCategorySection({
@@ -424,8 +422,18 @@ export function SubCategorySection({
   onDeleteSubCategory,
   onOpenAddBookmark,
   onContextMenuBookmark,
-  onRecordVisit,
 }: Props) {
+  const [isMobile, setIsMobile] = useState(
+    () => typeof window !== 'undefined' && window.matchMedia('(max-width: 639px)').matches,
+  )
+
+  useEffect(() => {
+    const mq = window.matchMedia('(max-width: 639px)')
+    const onChange = () => setIsMobile(mq.matches)
+    onChange()
+    mq.addEventListener('change', onChange)
+    return () => mq.removeEventListener('change', onChange)
+  }, [])
   const cardRadius =
     settings.cornerRadius === 'none'
       ? 'rounded-none'
@@ -467,6 +475,7 @@ export function SubCategorySection({
     function handleKeyDown(e: KeyboardEvent) {
       if (e.key === 'Escape') {
         setSubContextMenu(null)
+        setRenamingItem(null)
       }
     }
     document.addEventListener('mousedown', handleClickOutside)
@@ -525,7 +534,6 @@ export function SubCategorySection({
                 isActive={sec.id === currentSectionId}
                 isSortMode={isSortMode}
                 draggingId={draggingId}
-                highlightColor={settings.highlightColor || '#ff6900'}
                 onSelect={() => onSelectSubSection(sec.id)}
                 onContextMenu={(e) => {
                   e.preventDefault()
@@ -565,12 +573,18 @@ export function SubCategorySection({
                 autoFocus
                 value={newSectionName}
                 onChange={(e) => setNewSectionName(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === 'Escape') {
+                    setNewSectionName('')
+                    setAddingSection(false)
+                  }
+                }}
                 onBlur={() => {
                   setNewSectionName('')
                   setAddingSection(false)
                 }}
                 placeholder="新版块"
-                className="w-20 rounded-full border border-neutral-300 px-2.5 py-0.5 text-xs outline-none focus:border-orange-500"
+                className="w-20 rounded-full border border-neutral-300 dark:border-neutral-700 bg-white dark:bg-neutral-800 text-neutral-800 dark:text-neutral-100 px-2.5 py-0.5 text-xs outline-none focus:border-orange-500"
               />
             </form>
           ) : (
@@ -578,7 +592,7 @@ export function SubCategorySection({
               type="button"
               onClick={() => setAddingSection(true)}
               title="添加新版块"
-              className="shrink-0 rounded-full px-2 py-0.5 text-xs text-neutral-400 hover:bg-neutral-100 hover:text-neutral-700"
+              className="shrink-0 rounded-full px-2 py-0.5 text-xs text-neutral-400 dark:text-neutral-500 hover:bg-neutral-100 dark:hover:bg-neutral-800 hover:text-neutral-700 dark:hover:text-neutral-200"
             >
               +
             </button>
@@ -589,7 +603,7 @@ export function SubCategorySection({
           <button
             type="button"
             onClick={() => onOpenAddBookmark(effectiveSubCatId)}
-            style={{ backgroundColor: settings.highlightColor || '#ff6900' }}
+            style={{ backgroundColor: 'var(--color-orange-500)' }}
             className="flex shrink-0 items-center gap-1 whitespace-nowrap rounded-lg px-2.5 sm:px-3 py-1 text-xs font-medium text-on-accent shadow-sm hover:opacity-90 transition"
           >
             <Plus className="h-3 w-3 shrink-0" />
@@ -604,7 +618,7 @@ export function SubCategorySection({
         <div ref={subCatRowRef} className="w-full sm:w-[76px] flex-shrink-0 border-b sm:border-b-0 sm:border-r border-neutral-100 dark:border-neutral-800 p-2 flex flex-row sm:flex-col gap-1.5 overflow-x-auto no-scrollbar bg-neutral-50/40 dark:bg-black/10">
           <SortableContext
             items={currentSubCategories.map((sc) => `subcat:${sc.id}`)}
-            strategy={verticalListSortingStrategy}
+            strategy={isMobile ? horizontalListSortingStrategy : verticalListSortingStrategy}
           >
             {currentSubCategories.map((sc) => (
               <SubCategoryTabItem
@@ -613,7 +627,6 @@ export function SubCategorySection({
                 isSelected={sc.id === effectiveSubCatId}
                 isSortMode={isSortMode}
                 draggingId={draggingId}
-                highlightColor={settings.highlightColor || '#ff6900'}
                 onSelect={() => onSelectSubCategory(sc.id)}
                 onContextMenu={(e) => {
                   e.preventDefault()
@@ -655,12 +668,18 @@ export function SubCategorySection({
                 autoFocus
                 value={newSubCatName}
                 onChange={(e) => setNewSubCatName(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === 'Escape') {
+                    setNewSubCatName('')
+                    setAddingSubCat(false)
+                  }
+                }}
                 onBlur={() => {
                   setNewSubCatName('')
                   setAddingSubCat(false)
                 }}
                 placeholder="名称"
-                className="w-20 sm:w-full rounded border border-neutral-300 px-1 py-0.5 text-[10px] outline-none focus:border-orange-500 text-center"
+                className="w-20 sm:w-full rounded border border-neutral-300 dark:border-neutral-700 bg-white dark:bg-neutral-800 text-neutral-800 dark:text-neutral-100 px-1 py-0.5 text-[10px] outline-none focus:border-orange-500 text-center"
               />
             </form>
           ) : (
@@ -711,7 +730,6 @@ export function SubCategorySection({
                     cachedIcon={cachedIcons?.[hostnameOf(bookmark.url)]}
                     isFailedDomain={failedDomains?.[hostnameOf(bookmark.url)]}
                     onContextMenu={(x, y) => onContextMenuBookmark(bookmark, x, y)}
-                  onRecordVisit={onRecordVisit}
                   />
                 ))}
               </div>
@@ -769,8 +787,28 @@ export function SubCategorySection({
 
       {/* Rename Modal */}
       {renamingItem && createPortal(
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4 backdrop-blur-sm">
-          <div className="nav-dialog w-full max-w-xs rounded-2xl bg-white dark:bg-[#18181b] p-5 shadow-2xl border border-neutral-100 dark:border-neutral-800 text-neutral-800 dark:text-neutral-200">
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4 backdrop-blur-sm"
+          onClick={() => setRenamingItem(null)}
+        >
+          <form
+            role="dialog"
+            aria-modal="true"
+            aria-label={`重命名${renamingItem.type === 'section' ? '版块' : '子分类'}`}
+            onClick={(e) => e.stopPropagation()}
+            onSubmit={(e) => {
+              e.preventDefault()
+              if (renamingItem.name.trim()) {
+                if (renamingItem.type === 'section') {
+                  onRenameSubSection(renamingItem.id, renamingItem.name.trim())
+                } else {
+                  onRenameSubCategory(renamingItem.id, renamingItem.name.trim())
+                }
+              }
+              setRenamingItem(null)
+            }}
+            className="nav-dialog w-full max-w-xs rounded-2xl bg-white dark:bg-[#18181b] p-5 shadow-2xl border border-neutral-100 dark:border-neutral-800 text-neutral-800 dark:text-neutral-200"
+          >
             <h3 className="font-semibold text-sm mb-3">
               重命名{renamingItem.type === 'section' ? '版块' : '子分类'}
             </h3>
@@ -789,25 +827,15 @@ export function SubCategorySection({
                 取消
               </button>
               <button
-                type="button"
+                type="submit"
                 disabled={!renamingItem.name.trim()}
-                onClick={() => {
-                  if (renamingItem.name.trim()) {
-                    if (renamingItem.type === 'section') {
-                      onRenameSubSection(renamingItem.id, renamingItem.name.trim())
-                    } else {
-                      onRenameSubCategory(renamingItem.id, renamingItem.name.trim())
-                    }
-                  }
-                  setRenamingItem(null)
-                }}
-                style={{ backgroundColor: settings.highlightColor || '#ff6900' }}
+                style={{ backgroundColor: 'var(--color-orange-500)' }}
                 className="rounded-xl px-4 py-1.5 font-medium text-on-accent shadow-sm hover:opacity-90 disabled:opacity-50"
               >
                 保存
               </button>
             </div>
-          </div>
+          </form>
         </div>,
         document.body
       )}
