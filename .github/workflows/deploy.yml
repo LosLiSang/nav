@@ -27,7 +27,7 @@ jobs:
       - name: Checkout main branch (Production)
         uses: actions/checkout@v4
         with:
-          ref: ${{ github.event_name == 'pull_request' && '' || (github.ref == 'refs/heads/main' && github.sha || 'main') }}
+          ref: ${{ (github.event_name == 'pull_request' || github.ref == 'refs/heads/main') && github.sha || 'main' }}
           path: main-repo
 
       - name: Checkout dev branch (Preview)
