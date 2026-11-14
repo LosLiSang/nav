@@ -1,10 +1,10 @@
-import { apiRequest, loadSession, type Session } from './auth'
+import { ApiError, apiRequest, loadSession, type Session } from './auth'
 
 export type CacheKind = 'icon' | 'title'
 export type CacheTarget = { bookmarkId: string; kind: CacheKind; expectedUrl?: string }
 export type CacheResult = CacheTarget & {
   status: 'refreshed' | 'retained_old' | 'failed' | 'pending' | 'rate_limited' | 'manual_skipped'
-  version?: string; title?: string; retryAfter?: number; error?: string
+  version?: string; title?: string; retryAfter?: number; error?: string; statusCode?: number
   local?: 'updated' | 'failed' | 'not_needed'
   operationId?: string
   uncertain?: boolean
@@ -39,6 +39,7 @@ export async function refreshServerCache(targets: CacheTarget[], operationId: st
         results.push(...result.results.map(row => ({ ...row, expectedUrl: targets[ordinal].expectedUrl, operationId: id })))
       } catch (error) {
         results.push({ ...targets[ordinal], operationId: id, uncertain: true, status: 'failed',
+          statusCode: error instanceof ApiError ? error.status : undefined,
           error: error instanceof Error ? error.message : '任务状态未知' })
       }
     }

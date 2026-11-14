@@ -1,5 +1,5 @@
-import type { NavData, Settings } from '../types'
-import { ApiError, apiRequest, currentAccountId, describeApiError } from './auth'
+import type { NavData, Settings } from '../types.ts'
+import { ApiError, apiRequest, currentAccountId, describeApiError } from './auth.ts'
 
 /**
  * 与 Cloudflare Worker（worker/ 目录）通信的同步层。
@@ -30,43 +30,107 @@ export type PushResult =
 
 const AUTO_KEY = 'nav_sync_auto'
 const LOCAL_TS_KEY = 'nav_sync_local_ts'
+const LOCAL_DIRTY_KEY = 'nav_sync_local_dirty'
+const SYNC_SENSITIVE_KEY = 'nav_sync_sensitive'
+const BASE_DB_NAME = 'nav-workspace-v2'
+const DEV_DB_NAME = 'nav-workspace-dev'
 
 /**
  * 这些设置项是「这台设备当前看到哪一屏」的 UI 状态，属于本机偏好，
  * 同步过去只会让两台设备互相抢状态，所以推送时剔除。
  */
-const DEVICE_LOCAL_SETTINGS: (keyof Settings)[] = [
+export const DEVICE_LOCAL_SETTINGS: (keyof Settings)[] = [
   'activeCategoryId',
   'activeSubSectionId',
   'activeSubCategoryId',
   'activeWidgetTab',
   'isSortMode',
   'showNotice',
+  'rightSidebarCollapsed',
+  'leftSidebarCollapsed',
 ]
 
-export { DEFAULT_SYNC_URL, normalizeSyncUrl } from './sync-url'
+export { DEFAULT_SYNC_URL, normalizeSyncUrl } from './sync-url.ts'
+
+function isDevPath(): boolean {
+  if (typeof window === 'undefined') return false
+  return Boolean(window.location?.pathname?.includes('/dev'))
+}
+
+/** 与 db.ts 的 databaseNameFor 保持一致，使本地同步时间戳与脏标记按数据库隔离 */
+export function syncStorageScope(accountId = currentAccountId()): string {
+  const base = isDevPath() ? DEV_DB_NAME : BASE_DB_NAME
+  return accountId ? `${base}-u-${accountId}` : base
+}
 
 export function loadAutoSync(): boolean {
-  return localStorage.getItem(AUTO_KEY) !== '0'
+  try {
+    return localStorage.getItem(AUTO_KEY) !== '0'
+  } catch {
+    return true
+  }
 }
 
 export function saveAutoSync(enabled: boolean): void {
   localStorage.setItem(AUTO_KEY, enabled ? '1' : '0')
 }
 
-/** 本机数据对应的云端版本号按账号分开记录，账号之间互不影响 */
+export function loadSyncSensitive(): boolean {
+  try {
+    return localStorage.getItem(SYNC_SENSITIVE_KEY) !== '0'
+  } catch {
+    return true
+  }
+}
+
+export function saveSyncSensitive(enabled: boolean): void {
+  localStorage.setItem(SYNC_SENSITIVE_KEY, enabled ? '1' : '0')
+}
+
+/** 本机数据对应的云端版本号按数据库作用域分开记录，账号和环境之间互不影响 */
 function localTimestampKey(): string {
+  return `${LOCAL_TS_KEY}:${syncStorageScope()}`
+}
+
+function legacyLocalTimestampKey(): string {
   const account = currentAccountId()
   return account ? `${LOCAL_TS_KEY}:${account}` : LOCAL_TS_KEY
 }
 
 export function loadLocalTimestamp(): number {
-  const raw = Number(localStorage.getItem(localTimestampKey()) || 0)
-  return Number.isFinite(raw) ? raw : 0
+  try {
+    let rawValue = localStorage.getItem(localTimestampKey())
+    if (rawValue === null && !isDevPath()) {
+      rawValue = localStorage.getItem(legacyLocalTimestampKey())
+    }
+    const raw = Number(rawValue || 0)
+    return Number.isFinite(raw) ? raw : 0
+  } catch {
+    return 0
+  }
 }
 
 export function saveLocalTimestamp(ts: number): void {
   localStorage.setItem(localTimestampKey(), String(ts))
+}
+
+function localDirtyKey(): string {
+  return `${LOCAL_DIRTY_KEY}:${syncStorageScope()}`
+}
+
+export function loadLocalDirty(): boolean {
+  try {
+    return localStorage.getItem(localDirtyKey()) === '1'
+  } catch {
+    return false
+  }
+}
+
+export function saveLocalDirty(dirty: boolean): void {
+  try {
+    if (dirty) localStorage.setItem(localDirtyKey(), '1')
+    else localStorage.removeItem(localDirtyKey())
+  } catch {}
 }
 
 /** 剔除本机 UI 状态，得到真正需要跨设备一致的那份数据 */
@@ -82,27 +146,54 @@ export function stripDeviceLocalSettings(settings: Settings): Settings {
  * 生成规范的同步快照：数组顺序固定，保证同一份数据在不同设备上序列化结果一致，
  * 这样「内容到底有没有变过」的判断才成立（否则每次刷新都会被误判成有改动）。
  */
-export function buildSyncDoc(data: {
-  categories: NavData['categories']
-  subSections: NavData['subSections']
-  subCategories: NavData['subCategories']
-  bookmarks: NavData['bookmarks']
-  memos?: NavData['memos']
-  totpAccounts: NavData['totpAccounts']
-  settings: Settings
-}): SyncDoc {
+export function buildSyncDoc(
+  data: {
+    categories: NavData['categories']
+    subSections: NavData['subSections']
+    subCategories: NavData['subCategories']
+    bookmarks: NavData['bookmarks']
+    memos?: NavData['memos']
+    totpAccounts: NavData['totpAccounts']
+    settings: Settings
+  },
+  syncSensitive = loadSyncSensitive(),
+): SyncDoc {
+  const settings = stripDeviceLocalSettings(data.settings)
+  if (!syncSensitive) {
+    delete settings.weatherApiKey
+  }
   return {
-    categories: [...data.categories].sort((a, b) => a.order - b.order),
-    subSections: [...data.subSections].sort((a, b) => a.order - b.order),
-    subCategories: [...data.subCategories].sort((a, b) => a.order - b.order),
-    bookmarks: [...data.bookmarks].sort((a, b) => a.order - b.order),
-    totpAccounts: [...data.totpAccounts].sort((a, b) => a.createdAt - b.createdAt),
-    settings: stripDeviceLocalSettings(data.settings),
+    categories: [...data.categories].sort((a, b) => a.order - b.order || a.id.localeCompare(b.id)),
+    subSections: [...data.subSections].sort((a, b) => a.order - b.order || a.id.localeCompare(b.id)),
+    subCategories: [...data.subCategories].sort((a, b) => a.order - b.order || a.id.localeCompare(b.id)),
+    bookmarks: [...data.bookmarks].sort((a, b) => a.order - b.order || a.id.localeCompare(b.id)),
+    totpAccounts: syncSensitive
+      ? [...data.totpAccounts].sort((a, b) => a.createdAt - b.createdAt || a.id.localeCompare(b.id))
+      : [],
+    settings,
   }
 }
 
+function canonicalizeValue(value: unknown): unknown {
+  if (Array.isArray(value)) {
+    return value.map((item) => (item === undefined ? null : canonicalizeValue(item)))
+  }
+  if (value && typeof value === 'object') {
+    const record = value as Record<string, unknown>
+    const sorted: Record<string, unknown> = {}
+    for (const key of Object.keys(record).sort()) {
+      const entry = record[key]
+      if (entry !== undefined) {
+        sorted[key] = canonicalizeValue(entry)
+      }
+    }
+    return sorted
+  }
+  return value
+}
+
 export function syncDocSignature(doc: SyncDoc): string {
-  return JSON.stringify(doc)
+  return JSON.stringify(canonicalizeValue(doc))
 }
 
 export function describeSyncError(error: unknown): string {

@@ -48,6 +48,8 @@ export type Bookmark = {
   title: string
   url: string
   iconUrl?: string
+  note?: string
+  isPrivate?: boolean
   order: number
   isFavorite?: boolean
   createdAt: number

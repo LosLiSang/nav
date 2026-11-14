@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { createPortal } from 'react-dom'
-import { Loader2, X } from 'lucide-react'
+import { ChevronDown, Loader2, X } from 'lucide-react'
+import { useShallow } from 'zustand/react/shallow'
 import { useNavStore } from '../store/useNavStore'
 import { iconStatus, planIconCleanup, toggleSelection, type IconFilter, type IconReloadResult } from '../lib/iconCache'
 import { hostnameOf } from '../lib/utils'
@@ -36,19 +37,42 @@ function SelectionGroup({ label, ids, selected, onToggle, children, open = false
   label: string; ids: string[]; selected: string[]; onToggle: (ids: string[], checked: boolean) => void
   children: ReactNode; open?: boolean
 }) {
+  const [expanded, setExpanded] = useState(open)
   return (
-    <details open={open || undefined} className="rounded-lg border border-neutral-200 p-2 dark:border-neutral-700">
-      <summary className="cursor-pointer">
+    <div className="rounded-lg border border-neutral-200 p-2 dark:border-neutral-700">
+      <div className="flex items-center justify-between gap-2">
         <SelectionCheckbox label={label} ids={ids} selected={selected} onToggle={onToggle} />
-      </summary>
-      <div className="ml-4 mt-1 space-y-1">{children}</div>
-    </details>
+        <button
+          type="button"
+          aria-expanded={expanded}
+          aria-label={`${expanded ? '收起' : '展开'}${label}`}
+          onClick={() => setExpanded((prev) => !prev)}
+          className="inline-flex h-6 w-6 shrink-0 items-center justify-center rounded text-neutral-500 hover:bg-neutral-100 dark:text-neutral-400 dark:hover:bg-neutral-800"
+        >
+          <ChevronDown className={`h-4 w-4 transition-transform ${expanded ? 'rotate-180' : ''}`} />
+        </button>
+      </div>
+      {expanded && <div className="ml-4 mt-1 space-y-1">{children}</div>}
+    </div>
   )
 }
 
 export function IconCacheModal({ currentPageBookmarks, onClose }: Props) {
   const { bookmarks, categories, subSections, subCategories, settings, cachedIcons, failedDomains,
-    loadingIconDomains, iconCleanupRunning, clearAndReloadIcons } = useNavStore()
+    loadingIconDomains, iconCleanupRunning, clearAndReloadIcons } = useNavStore(
+    useShallow((s) => ({
+      bookmarks: s.bookmarks,
+      categories: s.categories,
+      subSections: s.subSections,
+      subCategories: s.subCategories,
+      settings: s.settings,
+      cachedIcons: s.cachedIcons,
+      failedDomains: s.failedDomains,
+      loadingIconDomains: s.loadingIconDomains,
+      iconCleanupRunning: s.iconCleanupRunning,
+      clearAndReloadIcons: s.clearAndReloadIcons,
+    })),
+  )
   const [selected, setSelected] = useState(() => currentPageBookmarks
     .filter(bookmark => iconStatus(bookmark, cachedIcons, failedDomains) === 'empty')
     .map(bookmark => bookmark.id))
@@ -64,7 +88,10 @@ export function IconCacheModal({ currentPageBookmarks, onClose }: Props) {
 
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key === 'Escape' && !iconCleanupRunning) onClose()
+      if (event.key === 'Escape' && !iconCleanupRunning) {
+        event.stopPropagation()
+        onClose()
+      }
     }
     document.addEventListener('keydown', onKeyDown)
     return () => document.removeEventListener('keydown', onKeyDown)
@@ -115,13 +142,13 @@ export function IconCacheModal({ currentPageBookmarks, onClose }: Props) {
   return createPortal(
     <div className="fixed inset-0 z-[60] flex items-center justify-center bg-black/50 p-4 backdrop-blur-sm">
       <div role="dialog" aria-modal="true" aria-label="清理本地图标缓存"
-        className="nav-dialog flex max-h-[85vh] w-full max-w-xl flex-col rounded-2xl border border-neutral-200 bg-white text-neutral-800 shadow-2xl dark:border-neutral-800 dark:bg-neutral-900 dark:text-neutral-200">
-        <div className="flex items-center justify-between border-b border-neutral-200 p-4 dark:border-neutral-800">
+        className="nav-dialog flex max-h-[85vh] w-full max-w-xl flex-col overflow-hidden rounded-2xl border border-neutral-200 bg-white text-neutral-800 shadow-2xl dark:border-neutral-800 dark:bg-neutral-900 dark:text-neutral-200">
+        <div className="flex shrink-0 items-center justify-between border-b border-neutral-200 p-4 dark:border-neutral-800">
           <h2 className="font-semibold">清理本地图标缓存</h2>
           <button type="button" aria-label="关闭缓存清理" disabled={iconCleanupRunning} onClick={onClose}
             className="rounded-lg p-1 disabled:opacity-40"><X className="h-5 w-5" /></button>
         </div>
-        <div className="space-y-4 overflow-y-auto p-4 text-xs">
+        <div className="min-h-0 flex-1 space-y-4 overflow-y-auto p-4 text-xs">
           <p className="leading-relaxed text-neutral-500">默认选择主分区当前页的空图标。仅清理所选网站的本地图标缓存及失败记录，随后立即重新获取并更新显示；不删除书签、手动图标或同步配置，也不清除服务器缓存。</p>
           {!iconCleanupRunning && !lastRun && <div className="space-y-2 rounded-xl bg-neutral-50 p-3 dark:bg-neutral-800">
             <p>将处理 {plan.bookmarks.length} 个书签，对应 {plan.targets.length} 个网站缓存。</p>
@@ -185,7 +212,7 @@ export function IconCacheModal({ currentPageBookmarks, onClose }: Props) {
 
           <ServerCachePanel currentPageBookmarks={currentPageBookmarks} />
         </div>
-        <div className="flex justify-end gap-2 border-t border-neutral-200 p-4 text-xs dark:border-neutral-800">
+        <div className="flex shrink-0 justify-end gap-2 border-t border-neutral-200 p-4 text-xs dark:border-neutral-800">
           <button type="button" disabled={iconCleanupRunning} onClick={onClose} className="rounded-lg px-3 py-2 disabled:opacity-40">完成</button>
           <button type="button" disabled={iconCleanupRunning || !plan.targets.length} onClick={() => void execute()}
             className="rounded-lg bg-orange-500 px-4 py-2 font-medium text-on-accent disabled:opacity-40">清理并立即获取</button>

@@ -16,22 +16,18 @@ import {
   type LegacyState,
   type Session,
 } from '../lib/auth'
-import { fetchFaviconBlob, getFaviconCandidates, hostnameOf, normalizeIconUrl } from '../lib/utils'
+import {
+  canRenderBlob,
+  fetchFaviconBlob,
+  getFaviconCandidates,
+  hostnameOf,
+  normalizeIconUrl,
+} from '../lib/utils'
 import { IconRequestPool } from '../lib/iconRequestPool'
 import { synchronizeWorkbench, type WorkbenchResolution } from '../lib/workbenchSync'
 import { planIconCleanup, type IconFilter, type IconReloadResult } from '../lib/iconCache'
 import { cacheCapabilities, refreshServerCache } from '../lib/metadataCache'
-import {
-  DEFAULT_SETTINGS,
-  SEARCH_ENGINES,
-  defaultBookmarks,
-  defaultCategories,
-  defaultMemos,
-  defaultSubCategories,
-  defaultSubSections,
-  defaultSuperPinnedLinks,
-  defaultTotpAccounts,
-} from '../lib/defaults'
+import { DEFAULT_SETTINGS, SEARCH_ENGINES } from '../lib/defaults'
 import type {
   Bookmark,
   Category,
@@ -45,14 +41,19 @@ import type {
   TotpItem,
 } from '../types'
 import {
+  DEVICE_LOCAL_SETTINGS,
   buildSyncDoc,
   describeSyncError,
   loadAutoSync,
+  loadLocalDirty,
   loadLocalTimestamp,
+  loadSyncSensitive,
   remoteGet,
   remotePut,
   saveAutoSync,
+  saveLocalDirty,
   saveLocalTimestamp,
+  saveSyncSensitive,
   syncDocSignature,
   type SyncConfig,
   type SyncDoc,
@@ -118,6 +119,7 @@ type NavState = {
   // 云同步（Cloudflare Worker + D1）；只有已审批（active）的账号才有 syncConfig
   syncConfig: SyncConfig | null
   autoSync: boolean
+  syncSensitive: boolean
   syncStatus: SyncStatus
   syncMessage: string
   localUpdatedAt: number
@@ -150,6 +152,7 @@ type NavState = {
 
   // Cloud sync
   setAutoSync: (enabled: boolean) => void
+  setSyncSensitive: (enabled: boolean) => void
   syncNow: () => Promise<void>
   pushToCloud: (force?: boolean) => Promise<void>
   pullFromCloud: () => Promise<void>
@@ -180,6 +183,8 @@ type NavState = {
     title: string
     url: string
     iconUrl?: string
+    note?: string
+    isPrivate?: boolean
   }) => Promise<void>
   updateBookmark: (bookmarkId: string, values: Partial<Omit<Bookmark, 'id'>>) => Promise<void>
   deleteBookmark: (bookmarkId: string) => Promise<void>
@@ -218,8 +223,15 @@ type NavState = {
 }
 
 const SETTINGS_KEY = 'app'
+const ICON_EXPIRY_MS = 7 * 24 * 3600 * 1000
+const ICON_NOT_FOUND_PRUNE_MS = 30 * 24 * 3600 * 1000
+const FAILED_DOMAIN_COOLDOWN_MS = 2 * 60 * 1000
+const DEFER_REVOKE_MS = 1000
+
 let initializationPromise: Promise<void> | null = null
 const iconRequests = new IconRequestPool<IconReloadResult>()
+const failedDomainExpiries = new Map<string, number>()
+const failedDomainTimers = new Map<string, ReturnType<typeof setTimeout>>()
 
 function withoutKeys<T>(record: Record<string, T>, keys: string[]): Record<string, T> {
   const next = { ...record }
@@ -229,6 +241,55 @@ function withoutKeys<T>(record: Record<string, T>, keys: string[]): Record<strin
 
 function revokeIcon(url: string | undefined): void {
   if (url?.startsWith('blob:')) URL.revokeObjectURL(url)
+}
+
+function deferRevokeIcon(url: string | undefined): void {
+  if (!url?.startsWith('blob:')) return
+  setTimeout(() => revokeIcon(url), DEFER_REVOKE_MS)
+}
+
+function clearFailedDomains(domains?: string[]): void {
+  if (!domains) {
+    for (const timer of failedDomainTimers.values()) clearTimeout(timer)
+    failedDomainTimers.clear()
+    failedDomainExpiries.clear()
+    return
+  }
+  for (const domain of domains) {
+    const timer = failedDomainTimers.get(domain)
+    if (timer) clearTimeout(timer)
+    failedDomainTimers.delete(domain)
+    failedDomainExpiries.delete(domain)
+  }
+}
+
+function setFailedDomainCooldown(domain: string, durationMs = FAILED_DOMAIN_COOLDOWN_MS): void {
+  const prevTimer = failedDomainTimers.get(domain)
+  if (prevTimer) clearTimeout(prevTimer)
+  const safeDuration = Math.max(0, durationMs)
+  failedDomainExpiries.set(domain, Date.now() + safeDuration)
+  const timer = setTimeout(() => {
+    failedDomainTimers.delete(domain)
+    const expiry = failedDomainExpiries.get(domain)
+    if (expiry === undefined || expiry > Date.now()) return
+    failedDomainExpiries.delete(domain)
+    if (useNavStore.getState().failedDomains[domain]) {
+      useNavStore.setState(state => ({ failedDomains: withoutKeys(state.failedDomains, [domain]) }))
+    }
+  }, safeDuration)
+  failedDomainTimers.set(domain, timer)
+}
+
+function resetIconRuntime(): void {
+  iconRequests.invalidateAll()
+  clearFailedDomains()
+  const oldUrls = Object.values(useNavStore.getState().cachedIcons)
+  useNavStore.setState({
+    cachedIcons: {},
+    failedDomains: {},
+    loadingIconDomains: {},
+  })
+  for (const url of oldUrls) deferRevokeIcon(url)
 }
 
 function loadAutoIcon(domain: string, url: string, force = false): Promise<IconReloadResult> {
@@ -242,33 +303,70 @@ function loadAutoIcon(domain: string, url: string, force = false): Promise<IconR
       if (!isCurrent()) return { domain, status: 'superseded' }
       // Check ownership inside the transaction too: an older put is either skipped,
       // or commits before the newer delete, never after it.
+      let preservedBlob: Blob | undefined
       await db.transaction('rw', db.iconCache, async () => {
         if (!isCurrent()) return
+        if (result) {
+          await db.iconCache.put({
+            domain,
+            blob: result.blob,
+            notFound: false,
+            updatedAt: Date.now(),
+          })
+          return
+        }
+        const existing = await db.iconCache.get(domain)
+        if (existing?.blob instanceof Blob && existing.blob.size >= 40) {
+          preservedBlob = existing.blob
+          return
+        }
         await db.iconCache.put({
           domain,
-          blob: result?.blob,
-          notFound: !result,
+          blob: existing?.blob,
+          notFound: true,
           updatedAt: Date.now(),
         })
       })
       if (!isCurrent()) return { domain, status: 'superseded' }
+      if (result) {
+        clearFailedDomains([domain])
+        const previous = useNavStore.getState().cachedIcons[domain]
+        useNavStore.setState(state => ({
+          cachedIcons: { ...state.cachedIcons, [domain]: result!.objectUrl },
+          failedDomains: withoutKeys(state.failedDomains, [domain]),
+        }))
+        published = true
+        if (previous !== result.objectUrl) deferRevokeIcon(previous)
+        return { domain, status: 'success' }
+      }
+      if (preservedBlob) {
+        clearFailedDomains([domain])
+        const existingUrl = useNavStore.getState().cachedIcons[domain]
+        if (!existingUrl) {
+          const objectUrl = URL.createObjectURL(preservedBlob)
+          useNavStore.setState(state => ({
+            cachedIcons: { ...state.cachedIcons, [domain]: objectUrl },
+            failedDomains: withoutKeys(state.failedDomains, [domain]),
+          }))
+        } else if (useNavStore.getState().failedDomains[domain]) {
+          useNavStore.setState(state => ({
+            failedDomains: withoutKeys(state.failedDomains, [domain]),
+          }))
+        }
+        return { domain, status: 'failed', message: '刷新失败，已保留原有缓存图标' }
+      }
       const previous = useNavStore.getState().cachedIcons[domain]
+      setFailedDomainCooldown(domain)
       useNavStore.setState(state => ({
-        cachedIcons: result
-          ? { ...state.cachedIcons, [domain]: result.objectUrl }
-          : withoutKeys(state.cachedIcons, [domain]),
-        failedDomains: result
-          ? withoutKeys(state.failedDomains, [domain])
-          : { ...state.failedDomains, [domain]: true },
+        cachedIcons: withoutKeys(state.cachedIcons, [domain]),
+        failedDomains: { ...state.failedDomains, [domain]: true },
       }))
-      published = Boolean(result)
-      revokeIcon(previous)
-      return result
-        ? { domain, status: 'success' }
-        : { domain, status: 'failed', message: '未能获取有效图标，可重试' }
+      deferRevokeIcon(previous)
+      return { domain, status: 'failed', message: '未能获取有效图标，可重试' }
     } catch (error) {
       if (!isCurrent()) return { domain, status: 'superseded' }
-      // Stop automatic retry loops on storage/network errors; explicit retry remains available.
+      // Stop automatic retry loops on storage/network errors; explicit retry remains available after cooldown.
+      setFailedDomainCooldown(domain)
       useNavStore.setState(state => ({ failedDomains: { ...state.failedDomains, [domain]: true } }))
       return { domain, status: 'failed', message: error instanceof Error ? error.message : '图标更新失败' }
     } finally {
@@ -295,6 +393,8 @@ let suppressPush = false
 let pushTimer: ReturnType<typeof setTimeout> | null = null
 /** 最近一次「已确认与云端一致」的内容指纹，用来过滤只改 UI 状态的空转推送 */
 let lastPushedSignature = ''
+/** 最近一次本地参与同步数据的内容指纹，用来在 subscribe 中准确捕获离线改动 */
+let lastSyncedDataSignature = ''
 /** 本次会话是否已经读到过云端权威时间戳；没确认过就不允许直接写云端 */
 let remoteConfirmed = false
 /** 启动同步的进行中句柄：自动上传要排在它后面，避免「拉取」和「推送」互相踩 */
@@ -303,6 +403,74 @@ let workbenchPromise: Promise<void> | null = null
 let workbenchTimer: ReturnType<typeof setTimeout> | null = null
 const WORKBENCH_POLL_MS = 10_000
 let quietWorkbenchPull = false
+const DEVICE_LOCAL_SETTING_SET = new Set<keyof Settings>(DEVICE_LOCAL_SETTINGS)
+
+function didSyncedSettingsChange(next: Settings, prev: Settings): boolean {
+  if (next === prev) return false
+  const keys = new Set<keyof Settings>([
+    ...(Object.keys(next) as (keyof Settings)[]),
+    ...(Object.keys(prev) as (keyof Settings)[]),
+  ])
+  for (const key of keys) {
+    if (DEVICE_LOCAL_SETTING_SET.has(key)) continue
+    if (!Object.is(next[key], prev[key])) return true
+  }
+  return false
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return Boolean(value && typeof value === 'object' && !Array.isArray(value))
+}
+
+function assertValidBackupArray(
+  rows: unknown,
+  field: string,
+  checkItem: (item: Record<string, unknown>) => boolean,
+): void {
+  if (rows === undefined) return
+  if (!Array.isArray(rows) || !rows.every((row) => isRecord(row) && typeof row.id === 'string' && row.id.trim().length > 0 && checkItem(row))) {
+    throw new Error(`备份数据中的 ${field} 字段格式无效`)
+  }
+}
+
+function validateBackupData(data: unknown): Partial<NavData> {
+  if (!isRecord(data)) {
+    throw new Error('无效的备份文件格式')
+  }
+  const hasKnownSection =
+    'categories' in data ||
+    'subSections' in data ||
+    'subCategories' in data ||
+    'bookmarks' in data ||
+    'memos' in data ||
+    'totpAccounts' in data ||
+    'settings' in data
+  if (!hasKnownSection) {
+    throw new Error('备份文件不包含可导入的数据')
+  }
+  assertValidBackupArray(data.categories, 'categories', (item) => typeof item.name === 'string')
+  assertValidBackupArray(data.subSections, 'subSections', (item) => typeof item.name === 'string')
+  assertValidBackupArray(
+    data.subCategories,
+    'subCategories',
+    (item) => typeof item.sectionId === 'string' && typeof item.name === 'string',
+  )
+  assertValidBackupArray(
+    data.bookmarks,
+    'bookmarks',
+    (item) => typeof item.title === 'string' && typeof item.url === 'string',
+  )
+  assertValidBackupArray(data.memos, 'memos', (item) => typeof item.text === 'string')
+  assertValidBackupArray(
+    data.totpAccounts,
+    'totpAccounts',
+    (item) => typeof item.name === 'string' && typeof item.secret === 'string',
+  )
+  if (data.settings !== undefined && !isRecord(data.settings)) {
+    throw new Error('备份数据中的 settings 字段格式无效')
+  }
+  return data as Partial<NavData>
+}
 
 function scheduleWorkbench() {
   const state = useNavStore.getState()
@@ -315,7 +483,8 @@ function scheduleWorkbench() {
 }
 
 function currentSignature(): string {
-  return syncDocSignature(buildSyncDoc(useNavStore.getState()))
+  const state = useNavStore.getState()
+  return syncDocSignature(buildSyncDoc(state, state.syncSensitive))
 }
 
 function snapshotUploadBlockedMessage(): string {
@@ -336,62 +505,88 @@ async function replaceTable<T>(
 
 /** 把云端快照落到本地：IndexedDB 全量替换 + 内存状态更新（本机 UI 状态保持不动） */
 async function applyRemoteDoc(doc: SyncDoc, updatedAt: number): Promise<void> {
-  const current = useNavStore.getState().settings
+  const state = useNavStore.getState()
+  const current = state.settings
+  const syncSensitive = state.syncSensitive
   const categories = doc.categories ?? []
+  const nextTotpAccounts = syncSensitive ? (doc.totpAccounts ?? []) : state.totpAccounts
 
   suppressPush = true
   try {
-    // 部署过渡期只读保全旧快照中的便签：不覆盖任何现存行、编辑或墓碑。
-    // 这不是回退到旧整页写协议，所有整页写入仍需新的工作台后端已确认。
-    if (!useNavStore.getState().workbenchBackendReady && Array.isArray(doc.memos)) {
-      await db.transaction('rw', db.memos, async () => {
-        const ids = new Set((await db.memos.toArray()).map(m => m.id))
-        for (const memo of doc.memos!) {
-          if (memo && typeof memo.id === 'string' && typeof memo.text === 'string' && !ids.has(memo.id)) {
-            await db.memos.add({ id: memo.id, text: memo.text, done: Boolean(memo.done),
-              createdAt: memo.createdAt || Date.now(), dirty: false })
-            ids.add(memo.id)
-          }
-        }
-      })
-    }
-    await Promise.all([
-      replaceTable(db.categories, doc.categories),
-      replaceTable(db.subSections, doc.subSections),
-      replaceTable(db.subCategories, doc.subCategories),
-      replaceTable(db.bookmarks, doc.bookmarks),
-      replaceTable(db.totpAccounts, doc.totpAccounts),
-    ])
-
     const settings: Settings = {
       ...current,
       ...(doc.settings ?? {}),
-      // 这几项是「这台设备现在看到哪一屏」，不被云端覆盖
-      activeCategoryId: current.activeCategoryId,
-      activeSubSectionId: current.activeSubSectionId,
-      activeSubCategoryId: current.activeSubCategoryId,
-      activeWidgetTab: current.activeWidgetTab,
-      isSortMode: current.isSortMode,
-      showNotice: current.showNotice,
+    }
+    // 这些项属于本机偏好或受敏感数据开关保护，不被云端覆盖
+    for (const key of DEVICE_LOCAL_SETTINGS) {
+      ;(settings as Record<string, unknown>)[key] = current[key]
+    }
+    if (!syncSensitive) {
+      settings.weatherApiKey = current.weatherApiKey
     }
 
     if (!categories.some((category) => category.id === settings.activeCategoryId)) {
       settings.activeCategoryId = categories[0]?.id ?? settings.activeCategoryId
     }
 
-    await saveSettings(settings)
-    saveLocalTimestamp(updatedAt)
-    lastPushedSignature = syncDocSignature(
-      buildSyncDoc({ ...doc, settings: doc.settings ?? settings }),
+    const preserveLegacyMemos = !state.workbenchBackendReady && Array.isArray(doc.memos)
+    await db.transaction(
+      'rw',
+      [db.categories, db.subSections, db.subCategories, db.bookmarks, db.totpAccounts, db.settings, db.memos],
+      async () => {
+        // 部署过渡期只读保全旧快照中的便签：不覆盖任何现存行、编辑或墓碑。
+        if (preserveLegacyMemos) {
+          const ids = new Set((await db.memos.toArray()).map(m => m.id))
+          for (const memo of doc.memos!) {
+            if (memo && typeof memo.id === 'string' && typeof memo.text === 'string' && !ids.has(memo.id)) {
+              await db.memos.add({
+                id: memo.id,
+                text: memo.text,
+                done: Boolean(memo.done),
+                createdAt: memo.createdAt || Date.now(),
+                dirty: false,
+              })
+              ids.add(memo.id)
+            }
+          }
+        }
+        await replaceTable(db.categories, doc.categories)
+        await replaceTable(db.subSections, doc.subSections)
+        await replaceTable(db.subCategories, doc.subCategories)
+        await replaceTable(db.bookmarks, doc.bookmarks)
+        if (syncSensitive) {
+          await replaceTable(db.totpAccounts, doc.totpAccounts)
+        }
+        await saveSettings(settings)
+      },
     )
+
+    const nextMemos = (await db.memos.toArray()).filter(m => !m.deletedAt).sort((a, b) => b.createdAt - a.createdAt)
+    saveLocalTimestamp(updatedAt)
+    saveLocalDirty(false)
+    const appliedSig = syncDocSignature(
+      buildSyncDoc(
+        {
+          categories,
+          subSections: doc.subSections ?? [],
+          subCategories: doc.subCategories ?? [],
+          bookmarks: doc.bookmarks ?? [],
+          totpAccounts: nextTotpAccounts,
+          settings,
+        },
+        syncSensitive,
+      ),
+    )
+    lastPushedSignature = appliedSig
+    lastSyncedDataSignature = appliedSig
 
     useNavStore.setState({
       categories: [...categories].sort((a, b) => a.order - b.order),
       subSections: [...(doc.subSections ?? [])].sort((a, b) => a.order - b.order),
       subCategories: [...(doc.subCategories ?? [])].sort((a, b) => a.order - b.order),
       bookmarks: [...(doc.bookmarks ?? [])].sort((a, b) => a.order - b.order),
-      memos: (await db.memos.toArray()).filter(m => !m.deletedAt).sort((a, b) => b.createdAt - a.createdAt),
-      totpAccounts: [...(doc.totpAccounts ?? [])].sort((a, b) => a.createdAt - b.createdAt),
+      memos: nextMemos,
+      totpAccounts: [...nextTotpAccounts].sort((a, b) => a.createdAt - b.createdAt),
       settings,
       localUpdatedAt: updatedAt,
       ready: true,
@@ -406,7 +601,7 @@ async function applyRemoteDoc(doc: SyncDoc, updatedAt: number): Promise<void> {
  * - 云端为空 → 把本地推上去（老设备接入云同步的迁移路径）
  * - 本机是空库（新浏览器 / 清过站点数据）→ 云端为准，直接恢复
  * - 两边都有真实数据但本机从未同步过 → 报冲突，交给人选
- * - 否则比时间戳，新的赢
+ * - 否则比时间戳与本地脏标记，保护离线编辑不被覆盖
  */
 async function bootstrapSync(hadLocalData: boolean): Promise<void> {
   const config = useNavStore.getState().syncConfig
@@ -415,6 +610,7 @@ async function bootstrapSync(hadLocalData: boolean): Promise<void> {
   useNavStore.setState({ syncStatus: 'syncing', syncMessage: '正在检查云端数据…' })
   try {
     const signatureAtStart = currentSignature()
+    const localDirtyAtStart = loadLocalDirty()
     const remote = await remoteGet(config)
     remoteConfirmed = true
     useNavStore.setState({ remoteUpdatedAt: remote.updatedAt })
@@ -425,8 +621,8 @@ async function bootstrapSync(hadLocalData: boolean): Promise<void> {
     }
 
     if (!hadLocalData) {
-      // 本机只是默认种子，云端为准；但若这期间用户已经动过手，就不硬盖
-      if (currentSignature() !== signatureAtStart) {
+      // 本机只是默认种子，云端为准；但若本机有未上传改动，就不硬盖
+      if (localDirtyAtStart || currentSignature() !== signatureAtStart) {
         useNavStore.setState({
           syncStatus: 'conflict',
           syncMessage: '刚连上云端时你本机也改动过数据，没有自动覆盖。请选择用哪一边。',
@@ -448,18 +644,18 @@ async function bootstrapSync(hadLocalData: boolean): Promise<void> {
     }
 
     if (remote.updatedAt > localUpdatedAt) {
-      // 网络往返期间如果本机又产生了新改动，就不要用云端盖掉它
-      if (currentSignature() !== signatureAtStart) {
+      // 若离线期间或网络往返期间本机产生过改动，就不允许云端覆盖离线编辑
+      if (localDirtyAtStart || currentSignature() !== signatureAtStart) {
         useNavStore.setState({
           syncStatus: 'conflict',
-          syncMessage: '云端有更新的版本，而本机刚刚也改动过，没有自动覆盖。请选择用哪一边。',
+          syncMessage: '云端有更新的版本，而本机有未同步的改动，没有自动覆盖。请选择用哪一边。',
         })
         return
       }
       await useNavStore.getState().pullFromCloud()
       return
     }
-    if (localUpdatedAt > remote.updatedAt) {
+    if (localUpdatedAt > remote.updatedAt || localDirtyAtStart) {
       await useNavStore.getState().pushToCloud()
       return
     }
@@ -532,7 +728,10 @@ async function accountBootstrap(hadLocalData: boolean): Promise<void> {
 
   if (syncConfig && autoSync) {
     await useNavStore.getState().syncWorkbench()
-    lastPushedSignature = currentSignature()
+    lastSyncedDataSignature = currentSignature()
+    if (!loadLocalDirty()) {
+      lastPushedSignature = lastSyncedDataSignature
+    }
     await bootstrapSync(hadLocalData)
   }
 }
@@ -574,6 +773,7 @@ export const useNavStore = create<NavState>((set, get) => ({
   accountMessage: '',
   syncConfig: null,
   autoSync: true,
+  syncSensitive: true,
   syncStatus: 'off',
   syncMessage: '',
   localUpdatedAt: 0,
@@ -621,9 +821,13 @@ export const useNavStore = create<NavState>((set, get) => ({
 
     if (!initializationPromise) {
       initializationPromise = (async () => {
+        if (typeof navigator !== 'undefined') {
+          void navigator.storage?.persist?.().catch(() => {})
+        }
         const session = loadSession()
         const syncConfig = syncConfigFor(session)
         const autoSync = loadAutoSync()
+        const syncSensitive = loadSyncSensitive()
         const localUpdatedAt = loadLocalTimestamp()
 
         const [
@@ -652,23 +856,56 @@ export const useNavStore = create<NavState>((set, get) => ({
           db.scratchpad.get('default').catch(() => undefined),
         ])
 
+        const domainUrlMap = new Map<string, string>()
+        for (const bookmark of bookmarks) {
+          if (bookmark.iconUrl?.trim()) continue
+          const host = hostnameOf(bookmark.url)
+          if (host && !domainUrlMap.has(host)) domainUrlMap.set(host, bookmark.url)
+        }
+        for (const visit of recentVisitsRows) {
+          if (visit.iconUrl?.trim()) continue
+          const host = hostnameOf(visit.url)
+          if (host && !domainUrlMap.has(host)) domainUrlMap.set(host, visit.url)
+        }
+        for (const pinned of superPinnedRows) {
+          if (pinned.iconUrl?.trim()) continue
+          const host = hostnameOf(pinned.url)
+          if (host && !domainUrlMap.has(host)) domainUrlMap.set(host, pinned.url)
+        }
+
         const nextCachedIcons: Record<string, string> = {}
         const nextFailedDomains: Record<string, boolean> = {}
-        const SEVEN_DAYS_MS = 7 * 24 * 3600 * 1000
+        const pendingCooldowns: Array<[string, number]> = []
+        const staleBlobRefreshes: Array<{ domain: string; url: string }> = []
+        const pruneDomains: string[] = []
         const now = Date.now()
         for (const row of cachedIconRows) {
+          const age = now - (row.updatedAt || 0)
           if (row.notFound) {
-            if (now - (row.updatedAt || 0) < 5 * 60 * 1000) {
+            if (age > ICON_NOT_FOUND_PRUNE_MS) {
+              pruneDomains.push(row.domain)
+            } else if (age < FAILED_DOMAIN_COOLDOWN_MS) {
               nextFailedDomains[row.domain] = true
+              pendingCooldowns.push([row.domain, FAILED_DOMAIN_COOLDOWN_MS - age])
             }
-          } else if (now - (row.updatedAt || 0) >= SEVEN_DAYS_MS) {
-            // Only regenerable automatic cache is expired; bookmark/manual icon rows are untouched.
-            continue
-          } else if (row.blob && row.blob instanceof Blob) {
+          } else if (row.blob && row.blob instanceof Blob && row.blob.size >= 40) {
+            // Stale-While-Revalidate: 立即渲染已有 blob，超过 7 天则在后台异步刷新。
             nextCachedIcons[row.domain] = URL.createObjectURL(row.blob)
-          } else if (row.dataUrl && (row.dataUrl.startsWith('data:') || row.dataUrl.startsWith('blob:'))) {
+            if (age >= ICON_EXPIRY_MS) {
+              staleBlobRefreshes.push({
+                domain: row.domain,
+                url: domainUrlMap.get(row.domain) || `https://${row.domain}`,
+              })
+            }
+          } else if (row.dataUrl?.startsWith('blob:')) {
+            // 丢弃跨会话失效的旧 blob: URL 缓存行
+            pruneDomains.push(row.domain)
+          } else if (age < ICON_EXPIRY_MS && row.dataUrl?.startsWith('data:')) {
             nextCachedIcons[row.domain] = normalizeIconUrl(row.dataUrl) || row.dataUrl
           }
+        }
+        if (pruneDomains.length > 0) {
+          void db.iconCache.bulkDelete(pruneDomains).catch(() => {})
         }
 
         let nextCategories = categories
@@ -677,16 +914,20 @@ export const useNavStore = create<NavState>((set, get) => ({
         let nextBookmarks = bookmarks
         let nextMemos = memos
         let nextTotpAccounts = totpAccounts
-        let nextRecentVisits = recentVisitsRows
+        const nextRecentVisits = recentVisitsRows
         let nextSuperPinned = superPinnedRows
         const nextScratchpad = scratchpadRow?.content || ''
 
-        if (nextSuperPinned.length === 0) {
-          nextSuperPinned = defaultSuperPinnedLinks()
+        const needDefaultSeed = nextCategories.length === 0 && nextBookmarks.length === 0
+        const seeds =
+          nextSuperPinned.length === 0 || needDefaultSeed ? await import('../lib/defaultSeeds') : null
+
+        if (nextSuperPinned.length === 0 && seeds) {
+          nextSuperPinned = seeds.defaultSuperPinnedLinks()
           void db.superPinnedLinks.bulkAdd(nextSuperPinned).catch(() => {})
         }
 
-        let nextSettings: Settings = {
+        const nextSettings: Settings = {
           ...DEFAULT_SETTINGS,
           ...(settingRecord?.value ?? {}),
           wallpaperUrl:
@@ -721,22 +962,28 @@ export const useNavStore = create<NavState>((set, get) => ({
         let hadLocalData = nextCategories.length > 0 || nextBookmarks.length > 0
 
         // If empty database, populate full default seed
-        if (nextCategories.length === 0 && nextBookmarks.length === 0) {
-          nextCategories = defaultCategories()
-          nextSubSections = defaultSubSections()
-          nextSubCategories = defaultSubCategories()
-          nextBookmarks = defaultBookmarks()
-          nextMemos = defaultMemos()
-          nextTotpAccounts = defaultTotpAccounts()
+        if (needDefaultSeed && seeds) {
+          nextCategories = seeds.defaultCategories()
+          nextSubSections = seeds.defaultSubSections()
+          nextSubCategories = seeds.defaultSubCategories()
+          nextBookmarks = seeds.defaultBookmarks()
+          nextMemos = seeds.defaultMemos()
+          nextTotpAccounts = seeds.defaultTotpAccounts()
 
-          await Promise.all([
-            db.categories.bulkAdd(nextCategories),
-            db.subSections.bulkAdd(nextSubSections),
-            db.subCategories.bulkAdd(nextSubCategories),
-            db.bookmarks.bulkAdd(nextBookmarks),
-            db.memos.bulkAdd(nextMemos),
-            db.totpAccounts.bulkAdd(nextTotpAccounts),
-          ])
+          await db.transaction(
+            'rw',
+            [db.categories, db.subSections, db.subCategories, db.bookmarks, db.memos, db.totpAccounts],
+            async () => {
+              await Promise.all([
+                db.categories.bulkAdd(nextCategories),
+                db.subSections.bulkAdd(nextSubSections),
+                db.subCategories.bulkAdd(nextSubCategories),
+                db.bookmarks.bulkAdd(nextBookmarks),
+                db.memos.bulkAdd(nextMemos),
+                db.totpAccounts.bulkAdd(nextTotpAccounts),
+              ])
+            },
+          )
 
           hadLocalData = false
         }
@@ -745,6 +992,19 @@ export const useNavStore = create<NavState>((set, get) => ({
         if (typeof document !== 'undefined') {
           document.documentElement.classList.toggle('dark', nextSettings.themeMode === 'dark')
         }
+        lastSyncedDataSignature = syncDocSignature(
+          buildSyncDoc(
+            {
+              categories: nextCategories,
+              subSections: nextSubSections,
+              subCategories: nextSubCategories,
+              bookmarks: nextBookmarks,
+              totpAccounts: nextTotpAccounts,
+              settings: nextSettings,
+            },
+            syncSensitive,
+          ),
+        )
         set({
           ready: true,
           categories: [...nextCategories].sort((a, b) => a.order - b.order),
@@ -763,12 +1023,20 @@ export const useNavStore = create<NavState>((set, get) => ({
           account: session?.user ?? null,
           syncConfig,
           autoSync,
+          syncSensitive,
           localUpdatedAt,
           remoteUpdatedAt: 0,
           syncStatus: syncConfig ? 'idle' : 'off',
           syncMessage: syncConfig ? '' : session ? accountStatusText(session.user) : '登录后即可云同步',
           accountMessage: takeLoginNotice(),
         })
+
+        for (const [domain, remainingMs] of pendingCooldowns) {
+          setFailedDomainCooldown(domain, remainingMs)
+        }
+        for (const item of staleBlobRefreshes) {
+          void loadAutoIcon(item.domain, item.url)
+        }
 
         // 账号状态刷新与首次同步放到后台跑，不阻塞首屏渲染
         if (session) {
@@ -878,21 +1146,32 @@ export const useNavStore = create<NavState>((set, get) => ({
 
   async deleteCategory(categoryId) {
     const bookmarks = get().bookmarks.filter((bookmark) => bookmark.categoryId === categoryId)
+    const remainingCategories = get().categories.filter((category) => category.id !== categoryId)
+    const prevSettings = get().settings
+    const nextSettings: Settings =
+      prevSettings.activeCategoryId === categoryId
+        ? { ...prevSettings, activeCategoryId: remainingCategories[0]?.id ?? '' }
+        : prevSettings
     await Promise.all([
       db.categories.delete(categoryId),
       db.bookmarks.bulkDelete(bookmarks.map((bookmark) => bookmark.id)),
+      ...(nextSettings !== prevSettings ? [saveSettings(nextSettings)] : []),
     ])
-    set((state) => ({
-      categories: state.categories.filter((category) => category.id !== categoryId),
-      bookmarks: state.bookmarks.filter((bookmark) => bookmark.categoryId !== categoryId),
-      settings: {
-        ...state.settings,
-        activeCategoryId:
-          state.settings.activeCategoryId === categoryId
-            ? state.categories[0]?.id ?? ''
-            : state.settings.activeCategoryId,
-      },
-    }))
+    set((state) => {
+      const remaining = state.categories.filter((category) => category.id !== categoryId)
+      const nextActive =
+        state.settings.activeCategoryId === categoryId
+          ? remaining[0]?.id ?? ''
+          : state.settings.activeCategoryId
+      return {
+        categories: remaining,
+        bookmarks: state.bookmarks.filter((bookmark) => bookmark.categoryId !== categoryId),
+        settings:
+          nextActive === state.settings.activeCategoryId
+            ? state.settings
+            : { ...state.settings, activeCategoryId: nextActive },
+      }
+    })
   },
 
   async addSubCategory(sectionId, name) {
@@ -996,37 +1275,61 @@ export const useNavStore = create<NavState>((set, get) => ({
   async deleteSubSection(sectionId) {
     const subCategoriesToDelete = get().subCategories.filter((sc) => sc.sectionId === sectionId)
     const subCategoryIds = subCategoriesToDelete.map((sc) => sc.id)
+    const subCategoryIdSet = new Set(subCategoryIds)
     const bookmarksToDelete = get().bookmarks.filter(
-      (b) => b.subCategoryId && subCategoryIds.includes(b.subCategoryId),
+      (b) => b.subCategoryId && subCategoryIdSet.has(b.subCategoryId),
     )
+
+    const remainingSectionsPre = get().subSections.filter((s) => s.id !== sectionId)
+    const remainingSubCatsPre = get().subCategories.filter((sc) => sc.sectionId !== sectionId)
+    const prevSettings = get().settings
+    const nextActiveSection =
+      prevSettings.activeSubSectionId === sectionId
+        ? remainingSectionsPre[0]?.id ?? ''
+        : prevSettings.activeSubSectionId
+    const nextActiveSubCat = subCategoryIdSet.has(prevSettings.activeSubCategoryId)
+      ? remainingSubCatsPre[0]?.id ?? ''
+      : prevSettings.activeSubCategoryId
+    const settingsChanged =
+      nextActiveSection !== prevSettings.activeSubSectionId ||
+      nextActiveSubCat !== prevSettings.activeSubCategoryId
+    const nextSettings: Settings = settingsChanged
+      ? {
+          ...prevSettings,
+          activeSubSectionId: nextActiveSection,
+          activeSubCategoryId: nextActiveSubCat,
+        }
+      : prevSettings
 
     await Promise.all([
       db.subSections.delete(sectionId),
       db.subCategories.bulkDelete(subCategoryIds),
       db.bookmarks.bulkDelete(bookmarksToDelete.map((b) => b.id)),
+      ...(settingsChanged ? [saveSettings(nextSettings)] : []),
     ])
 
     set((state) => {
       const remainingSections = state.subSections.filter((s) => s.id !== sectionId)
       const remainingSubCats = state.subCategories.filter((sc) => sc.sectionId !== sectionId)
       const remainingBookmarks = state.bookmarks.filter(
-        (b) => !b.subCategoryId || !subCategoryIds.includes(b.subCategoryId),
+        (b) => !b.subCategoryId || !subCategoryIdSet.has(b.subCategoryId),
       )
       return {
         subSections: remainingSections,
         subCategories: remainingSubCats,
         bookmarks: remainingBookmarks,
-        settings: {
-          ...state.settings,
-          activeSubSectionId:
-            state.settings.activeSubSectionId === sectionId
-              ? remainingSections[0]?.id ?? ''
-              : state.settings.activeSubSectionId,
-          activeSubCategoryId:
-            subCategoryIds.includes(state.settings.activeSubCategoryId)
-              ? remainingSubCats[0]?.id ?? ''
-              : state.settings.activeSubCategoryId,
-        },
+        settings: settingsChanged
+          ? {
+              ...state.settings,
+              activeSubSectionId:
+                state.settings.activeSubSectionId === sectionId
+                  ? remainingSections[0]?.id ?? ''
+                  : state.settings.activeSubSectionId,
+              activeSubCategoryId: subCategoryIdSet.has(state.settings.activeSubCategoryId)
+                ? remainingSubCats[0]?.id ?? ''
+                : state.settings.activeSubCategoryId,
+            }
+          : state.settings,
       }
     })
   },
@@ -1036,6 +1339,7 @@ export const useNavStore = create<NavState>((set, get) => ({
     const relevant = get().bookmarks.filter((b) =>
       values.categoryId ? b.categoryId === values.categoryId : b.subCategoryId === values.subCategoryId,
     )
+    const trimmedNote = values.note?.trim()
     const bookmark: Bookmark = {
       id: crypto.randomUUID(),
       categoryId: values.categoryId,
@@ -1043,6 +1347,8 @@ export const useNavStore = create<NavState>((set, get) => ({
       title: values.title.trim() || '未命名',
       url: values.url.trim(),
       iconUrl: values.iconUrl?.trim() || undefined,
+      ...(trimmedNote ? { note: trimmedNote } : {}),
+      ...(values.isPrivate ? { isPrivate: true } : {}),
       order: relevant.length,
       createdAt: now,
       updatedAt: now,
@@ -1054,11 +1360,16 @@ export const useNavStore = create<NavState>((set, get) => ({
   async updateBookmark(bookmarkId, values) {
     const current = get().bookmarks.find((bookmark) => bookmark.id === bookmarkId)
     if (!current) return
+    const nextNote = 'note' in values ? values.note?.trim() || undefined : current.note
+    const nextPrivate = 'isPrivate' in values ? (values.isPrivate ? true : undefined) : current.isPrivate
     const updated: Bookmark = {
       ...current,
       ...values,
       title: values.title?.trim() || current.title,
       url: values.url?.trim() || current.url,
+      iconUrl: 'iconUrl' in values ? values.iconUrl?.trim() || undefined : current.iconUrl,
+      note: nextNote,
+      isPrivate: nextPrivate,
       updatedAt: Date.now(),
     }
     await db.bookmarks.put(updated)
@@ -1115,23 +1426,31 @@ export const useNavStore = create<NavState>((set, get) => ({
       }
     }
 
+    const now = Date.now()
+    const orderById = new Map<string, number>(orderedIds.map((id, idx) => [id, idx]))
+    const changedBookmarks: Bookmark[] = []
     const nextBookmarks = bookmarks.map((b) => {
-      const order = orderedIds.indexOf(b.id)
+      const order = orderById.get(b.id)
       if (b.id === active.id) {
-        return {
+        const nextBookmark: Bookmark = {
           ...b,
           categoryId: targetCategoryId,
           subCategoryId: targetSubCategoryId,
-          order: order >= 0 ? order : b.order,
-          updatedAt: Date.now(),
+          order: order ?? b.order,
+          updatedAt: now,
         }
+        changedBookmarks.push(nextBookmark)
+        return nextBookmark
       }
-      return order >= 0 ? { ...b, order, updatedAt: Date.now() } : b
+      if (order !== undefined) {
+        const nextBookmark: Bookmark = { ...b, order, updatedAt: now }
+        changedBookmarks.push(nextBookmark)
+        return nextBookmark
+      }
+      return b
     })
 
-    await db.bookmarks.bulkPut(
-      nextBookmarks.filter((b) => orderedIds.includes(b.id)),
-    )
+    await db.bookmarks.bulkPut(changedBookmarks)
     set({ bookmarks: nextBookmarks })
     scheduleSyncPush()
   },
@@ -1150,14 +1469,19 @@ export const useNavStore = create<NavState>((set, get) => ({
       if (last.id === bookmarkId) return
       const otherIds = categoryBookmarks.filter((b) => b.id !== bookmarkId).map((b) => b.id)
       const orderedIds = [...otherIds, bookmarkId]
+      const now = Date.now()
+      const orderById = new Map<string, number>(orderedIds.map((id, idx) => [id, idx]))
+      const changedBookmarks: Bookmark[] = []
       const nextBookmarks = bookmarks.map((b) => {
-        const order = orderedIds.indexOf(b.id)
-        if (b.id === bookmarkId) {
-          return { ...b, order: order >= 0 ? order : b.order, updatedAt: Date.now() }
+        const order = orderById.get(b.id)
+        if (order !== undefined) {
+          const nextBookmark: Bookmark = { ...b, order, updatedAt: now }
+          changedBookmarks.push(nextBookmark)
+          return nextBookmark
         }
-        return order >= 0 ? { ...b, order, updatedAt: Date.now() } : b
+        return b
       })
-      await db.bookmarks.bulkPut(nextBookmarks.filter((b) => orderedIds.includes(b.id)))
+      await db.bookmarks.bulkPut(changedBookmarks)
       set({ bookmarks: nextBookmarks })
       scheduleSyncPush()
       return
@@ -1193,14 +1517,19 @@ export const useNavStore = create<NavState>((set, get) => ({
       if (last.id === bookmarkId) return
       const otherIds = subCatBookmarks.filter((b) => b.id !== bookmarkId).map((b) => b.id)
       const orderedIds = [...otherIds, bookmarkId]
+      const now = Date.now()
+      const orderById = new Map<string, number>(orderedIds.map((id, idx) => [id, idx]))
+      const changedBookmarks: Bookmark[] = []
       const nextBookmarks = bookmarks.map((b) => {
-        const order = orderedIds.indexOf(b.id)
-        if (b.id === bookmarkId) {
-          return { ...b, order: order >= 0 ? order : b.order, updatedAt: Date.now() }
+        const order = orderById.get(b.id)
+        if (order !== undefined) {
+          const nextBookmark: Bookmark = { ...b, order, updatedAt: now }
+          changedBookmarks.push(nextBookmark)
+          return nextBookmark
         }
-        return order >= 0 ? { ...b, order, updatedAt: Date.now() } : b
+        return b
       })
-      await db.bookmarks.bulkPut(nextBookmarks.filter((b) => orderedIds.includes(b.id)))
+      await db.bookmarks.bulkPut(changedBookmarks)
       set({ bookmarks: nextBookmarks })
       scheduleSyncPush()
       return
@@ -1240,7 +1569,16 @@ export const useNavStore = create<NavState>((set, get) => ({
     if (state.cachedIcons[domain] && !state.failedDomains[domain]) {
       return Promise.resolve({ domain, status: 'success' })
     }
-    if (state.failedDomains[domain] || state.loadingIconDomains[domain]) {
+    if (state.failedDomains[domain]) {
+      const expiry = failedDomainExpiries.get(domain)
+      if (expiry !== undefined && Date.now() >= expiry) {
+        clearFailedDomains([domain])
+        set(current => ({ failedDomains: withoutKeys(current.failedDomains, [domain]) }))
+      } else {
+        return Promise.resolve({ domain, status: 'superseded' })
+      }
+    }
+    if (get().loadingIconDomains[domain]) {
       return Promise.resolve({ domain, status: 'superseded' })
     }
     return loadAutoIcon(domain, url)
@@ -1248,21 +1586,81 @@ export const useNavStore = create<NavState>((set, get) => ({
 
   async markIconFailed(domain, expectedIcon) {
     if (get().cachedIcons[domain] !== expectedIcon || get().loadingIconDomains[domain]) return
+    const sampleUrl =
+      get().bookmarks.find(b => !b.iconUrl?.trim() && hostnameOf(b.url) === domain)?.url ||
+      `https://${domain}`
     iconRequests.invalidate([domain])
-    await iconRequests.run(domain, async isCurrent => {
-      try {
-        await db.transaction('rw', db.iconCache, async () => {
-          if (isCurrent()) await db.iconCache.put({ domain, notFound: true, updatedAt: Date.now() })
-        })
-      } catch {
-        // Still suppress rendering of a broken image in this session.
-      }
+    await iconRequests.run(domain, async (isCurrent, signal) => {
       if (!isCurrent()) return { domain, status: 'superseded' }
+      setFailedDomainCooldown(domain)
       set(state => ({
         cachedIcons: withoutKeys(state.cachedIcons, [domain]),
         failedDomains: { ...state.failedDomains, [domain]: true },
       }))
-      revokeIcon(expectedIcon)
+      deferRevokeIcon(expectedIcon)
+
+      // 后台复核 IDB 与网络，未核实前绝不覆盖原本有效的缓存 blob
+      const existing = await db.iconCache.get(domain).catch(() => undefined)
+      if (!isCurrent() || signal.aborted) return { domain, status: 'superseded' }
+      if (existing?.blob instanceof Blob && existing.blob.size >= 40) {
+        const stillValid = await canRenderBlob(existing.blob, signal).catch(() => false)
+        if (!isCurrent() || signal.aborted) return { domain, status: 'superseded' }
+        if (stillValid) {
+          const objectUrl = URL.createObjectURL(existing.blob)
+          clearFailedDomains([domain])
+          set(state => ({
+            cachedIcons: { ...state.cachedIcons, [domain]: objectUrl },
+            failedDomains: withoutKeys(state.failedDomains, [domain]),
+          }))
+          return { domain, status: 'success' }
+        }
+      }
+
+      const refetched = await fetchFaviconBlob(
+        getFaviconCandidates(sampleUrl, undefined, true),
+        true,
+        signal,
+      ).catch(() => null)
+      if (!isCurrent() || signal.aborted) {
+        if (refetched) revokeIcon(refetched.objectUrl)
+        return { domain, status: 'superseded' }
+      }
+      if (refetched) {
+        try {
+          await db.transaction('rw', db.iconCache, async () => {
+            if (isCurrent()) {
+              await db.iconCache.put({
+                domain,
+                blob: refetched.blob,
+                notFound: false,
+                updatedAt: Date.now(),
+              })
+            }
+          })
+          if (!isCurrent()) {
+            revokeIcon(refetched.objectUrl)
+            return { domain, status: 'superseded' }
+          }
+          clearFailedDomains([domain])
+          set(state => ({
+            cachedIcons: { ...state.cachedIcons, [domain]: refetched.objectUrl },
+            failedDomains: withoutKeys(state.failedDomains, [domain]),
+          }))
+          return { domain, status: 'success' }
+        } catch {
+          revokeIcon(refetched.objectUrl)
+        }
+      }
+
+      try {
+        await db.transaction('rw', db.iconCache, async () => {
+          if (isCurrent()) {
+            await db.iconCache.put({ domain, notFound: true, updatedAt: Date.now() })
+          }
+        })
+      } catch {
+        // Still suppress rendering of a broken image in this session.
+      }
       return { domain, status: 'failed' }
     })
   },
@@ -1278,6 +1676,7 @@ export const useNavStore = create<NavState>((set, get) => ({
       loadingIconDomains: { ...state.loadingIconDomains, ...Object.fromEntries(domains.map(domain => [domain, true])) },
     })
     iconRequests.invalidate(domains)
+    clearFailedDomains(domains)
     try {
       // Only this cache table and selected keys are touched, never business data.
       await db.transaction('rw', db.iconCache, () => db.iconCache.bulkDelete(domains))
@@ -1286,8 +1685,8 @@ export const useNavStore = create<NavState>((set, get) => ({
         cachedIcons: withoutKeys(current.cachedIcons, domains),
         failedDomains: withoutKeys(current.failedDomains, domains),
       }))
-      for (const icon of oldIcons) revokeIcon(icon)
-      return await Promise.all(plan.targets.map(target => loadAutoIcon(target.domain, target.url)))
+      for (const icon of oldIcons) deferRevokeIcon(icon)
+      return await Promise.all(plan.targets.map(target => loadAutoIcon(target.domain, target.url, true)))
     } finally {
       set(current => ({
         iconCleanupRunning: false,
@@ -1300,14 +1699,27 @@ export const useNavStore = create<NavState>((set, get) => ({
     if (!domain || get().iconCleanupRunning) return
     const bookmark = get().bookmarks.find(b => !b.iconUrl?.trim() &&
       (bookmarkUrl ? b.url === bookmarkUrl : hostnameOf(b.url) === domain))
-    if (!bookmark) return
+    const sampleUrl = bookmarkUrl || bookmark?.url || `https://${domain}`
+    const session = get().session
+    if (!session || session.user.status !== 'active' || !bookmark) {
+      await loadAutoIcon(domain, sampleUrl, true)
+      return
+    }
     try {
       await cacheCapabilities()
       const results = await refreshServerCache([{ bookmarkId: bookmark.id, kind: 'icon', expectedUrl: bookmark.url }])
       const row = results[0]
+      if (row?.statusCode === 403 || row?.statusCode === 409) {
+        await loadAutoIcon(domain, sampleUrl, true)
+        return
+      }
       if (row?.status !== 'refreshed' || !row.version) throw new Error('服务端未刷新，旧图标已保留；可在缓存管理查看详情')
       await get().applyServerIcon(bookmark.id, row.version, bookmark.url)
     } catch (error) {
+      if (error instanceof ApiError && (error.status === 403 || error.status === 409)) {
+        await loadAutoIcon(domain, sampleUrl, true)
+        return
+      }
       set({ syncMessage: error instanceof Error ? error.message : '图标刷新失败，旧图标已保留' })
     }
   },
@@ -1322,6 +1734,7 @@ export const useNavStore = create<NavState>((set, get) => ({
       return get().session?.user.id === session.user.id && current?.url === bookmark.url && !current.iconUrl?.trim()
     }
     iconRequests.invalidate([domain])
+    clearFailedDomains([domain])
     const outcome = await iconRequests.run(domain, async (isCurrent, signal) => {
       set(current => ({ loadingIconDomains: { ...current.loadingIconDomains, [domain]: true } }))
       let image: Awaited<ReturnType<typeof fetchFaviconBlob>> = null
@@ -1342,7 +1755,7 @@ export const useNavStore = create<NavState>((set, get) => ({
           failedDomains: withoutKeys(current.failedDomains, [domain]),
         }))
         published = true
-        revokeIcon(old)
+        if (old !== image.objectUrl) deferRevokeIcon(old)
         return { domain, status: 'success' }
       } catch (error) {
         return { domain, status: 'failed', message: error instanceof Error ? error.message : '本地更新失败' }
@@ -1433,6 +1846,15 @@ export const useNavStore = create<NavState>((set, get) => ({
     })
   },
 
+  setSyncSensitive(enabled) {
+    saveSyncSensitive(enabled)
+    set({ syncSensitive: enabled })
+    saveLocalDirty(true)
+    if (get().syncConfig && get().autoSync && !get().importOffer) {
+      scheduleSyncPush()
+    }
+  },
+
   login() {
     startLogin()
   },
@@ -1493,6 +1915,7 @@ export const useNavStore = create<NavState>((set, get) => ({
     const state = get()
     if (!state.syncConfig) return false
     return (
+      loadLocalDirty() ||
       Boolean(pushTimer) ||
       Boolean(workbenchTimer) ||
       Boolean(workbenchPromise) ||
@@ -1530,7 +1953,7 @@ export const useNavStore = create<NavState>((set, get) => ({
       if (choice === 'local') {
         const anonymous = openAnonymousDatabase()
         try {
-          const [categories, subSections, subCategories, bookmarks, memos, totpAccounts, settingRecord] =
+          const [categories, subSections, subCategories, bookmarks, memos, totpAccounts, settingRecord, iconRows] =
             await Promise.all([
               anonymous.categories.toArray(),
               anonymous.subSections.toArray(),
@@ -1539,7 +1962,17 @@ export const useNavStore = create<NavState>((set, get) => ({
               anonymous.memos.toArray(),
               anonymous.totpAccounts.toArray(),
               anonymous.settings.get(SETTINGS_KEY),
+              anonymous.iconCache.toArray().catch(() => []),
             ])
+          const validIcons = iconRows.filter(
+            (row) =>
+              !row.notFound &&
+              ((row.blob instanceof Blob && row.blob.size >= 40) ||
+                (typeof row.dataUrl === 'string' && row.dataUrl.startsWith('data:'))),
+          )
+          if (validIcons.length > 0) {
+            await db.iconCache.bulkPut(validIcons)
+          }
           // importBackup 会重新初始化，本机版本更新，随后自动上传到账号云端
           await get().importBackup({
             categories,
@@ -1592,11 +2025,19 @@ export const useNavStore = create<NavState>((set, get) => ({
       }
 
       const localUpdatedAt = get().localUpdatedAt
+      const localDirty = loadLocalDirty()
       if (localUpdatedAt === 0) {
         await get().pullFromCloud()
         return
       }
       if (remote.updatedAt > localUpdatedAt) {
+        if (localDirty) {
+          set({
+            syncStatus: 'conflict',
+            syncMessage: '云端有更新的版本，而本机有未同步的改动，没有自动覆盖。请选择「从云端恢复」或「强制上传本地」。',
+          })
+          return
+        }
         await get().pullFromCloud()
         return
       }
@@ -1609,11 +2050,12 @@ export const useNavStore = create<NavState>((set, get) => ({
         set({ syncStatus: 'error', syncMessage: snapshotUploadBlockedMessage() })
         return
       }
-      if (currentSignature() !== lastPushedSignature) {
+      if (localDirty || currentSignature() !== lastPushedSignature) {
         await get().pushToCloud()
         return
       }
       lastPushedSignature = currentSignature()
+      saveLocalDirty(false)
       set({ syncStatus: 'synced', syncMessage: '本地与云端一致', lastSyncedAt: Date.now() })
     } catch (error) {
       set({ syncStatus: 'error', syncMessage: describeSyncError(error) })
@@ -1661,7 +2103,8 @@ export const useNavStore = create<NavState>((set, get) => ({
         return
       }
 
-      const doc = buildSyncDoc(get())
+      const syncSensitive = get().syncSensitive
+      const doc = buildSyncDoc(get(), syncSensitive)
       const signature = syncDocSignature(doc)
       const result = await remotePut(config, doc, {
         updatedAt: Math.max(Date.now(), get().localUpdatedAt + 1),
@@ -1671,10 +2114,12 @@ export const useNavStore = create<NavState>((set, get) => ({
 
       if (result.status === 'conflict') {
         // 内容其实一致，只是版本号被别的设备推进过：直接对齐，不算冲突
-        if (result.doc && syncDocSignature(buildSyncDoc(result.doc)) === signature) {
+        if (result.doc && syncDocSignature(buildSyncDoc(result.doc, syncSensitive)) === signature) {
           remoteConfirmed = true
           saveLocalTimestamp(result.updatedAt)
+          saveLocalDirty(false)
           lastPushedSignature = signature
+          lastSyncedDataSignature = signature
           set({
             localUpdatedAt: result.updatedAt,
             remoteUpdatedAt: result.updatedAt,
@@ -1696,7 +2141,9 @@ export const useNavStore = create<NavState>((set, get) => ({
 
       remoteConfirmed = true
       saveLocalTimestamp(result.updatedAt)
+      saveLocalDirty(false)
       lastPushedSignature = signature
+      lastSyncedDataSignature = signature
       set({
         localUpdatedAt: result.updatedAt,
         remoteUpdatedAt: result.updatedAt,
@@ -1754,67 +2201,106 @@ export const useNavStore = create<NavState>((set, get) => ({
   },
 
   async importBackup(data) {
-    if (data.categories) {
-      await db.categories.clear()
-      await db.categories.bulkAdd(data.categories)
-    }
-    if (data.subSections) {
-      await db.subSections.clear()
-      await db.subSections.bulkAdd(data.subSections)
-    }
-    if (data.subCategories) {
-      await db.subCategories.clear()
-      await db.subCategories.bulkAdd(data.subCategories)
-    }
-    if (data.bookmarks) {
-      await db.bookmarks.clear()
-      await db.bookmarks.bulkAdd(data.bookmarks)
-    }
-    if (data.memos) {
-      await db.transaction('rw', db.memos, async () => {
-        const existing = await db.memos.toArray()
-        const included = new Set(data.memos!.map(m => m.id))
-        for (const memo of existing) {
-          if (!included.has(memo.id) && !memo.deletedAt) {
-            await db.memos.update(memo.id, { deletedAt: Date.now(), dirty: true })
+    const validated = validateBackupData(data)
+    resetIconRuntime()
+    await db.transaction(
+      'rw',
+      [db.categories, db.subSections, db.subCategories, db.bookmarks, db.memos, db.totpAccounts, db.settings],
+      async () => {
+        if (validated.categories) {
+          await db.categories.clear()
+          await db.categories.bulkAdd(validated.categories)
+        }
+        if (validated.subSections) {
+          await db.subSections.clear()
+          await db.subSections.bulkAdd(validated.subSections)
+        }
+        if (validated.subCategories) {
+          await db.subCategories.clear()
+          await db.subCategories.bulkAdd(validated.subCategories)
+        }
+        if (validated.bookmarks) {
+          await db.bookmarks.clear()
+          await db.bookmarks.bulkAdd(validated.bookmarks)
+        }
+        if (validated.memos) {
+          const existing = await db.memos.toArray()
+          const existingById = new Map(existing.map(m => [m.id, m]))
+          const included = new Set(validated.memos.map(m => m.id))
+          const now = Date.now()
+          for (const memo of existing) {
+            if (!included.has(memo.id) && !memo.deletedAt) {
+              await db.memos.update(memo.id, { deletedAt: now, dirty: true })
+            }
+          }
+          for (const memo of validated.memos) {
+            const previous = existingById.get(memo.id)
+            await db.memos.put({
+              id: previous?.deletedAt ? crypto.randomUUID() : memo.id,
+              text: memo.text,
+              done: Boolean(memo.done),
+              createdAt: memo.createdAt || now,
+              updatedAt: previous?.deletedAt ? 0 : previous?.updatedAt ?? 0,
+              dirty: true,
+              deletedAt: null,
+            })
           }
         }
-        for (const memo of data.memos!) {
-          const previous = existing.find(m => m.id === memo.id)
-          await db.memos.put({ id: previous?.deletedAt ? crypto.randomUUID() : memo.id,
-            text: memo.text, done: memo.done, createdAt: memo.createdAt,
-            updatedAt: previous?.deletedAt ? 0 : previous?.updatedAt ?? 0, dirty: true, deletedAt: null })
+        if (validated.totpAccounts) {
+          await db.totpAccounts.clear()
+          await db.totpAccounts.bulkAdd(validated.totpAccounts)
         }
-      })
-    }
-    if (data.totpAccounts) {
-      await db.totpAccounts.clear()
-      await db.totpAccounts.bulkAdd(data.totpAccounts)
-    }
-    if (data.settings) {
-      await saveSettings(data.settings)
-    }
+        if (validated.settings) {
+          await saveSettings(validated.settings)
+        }
+      },
+    )
     // 这是本机的主动覆盖，标记成「刚刚改过」，避免紧接着的启动同步把它当成旧数据拉回去
     saveLocalTimestamp(Math.max(Date.now(), get().remoteUpdatedAt + 1))
+    saveLocalDirty(true)
     initializationPromise = null
     set({ ready: false })
     await get().initialize()
   },
 
   async resetToDefaults() {
-    await Promise.all([
-      db.categories.clear(),
-      db.subSections.clear(),
-      db.subCategories.clear(),
-      db.bookmarks.clear(),
-      db.memos.clear(),
-      db.totpAccounts.clear(),
-      db.settings.clear(),
-      db.recentVisits.clear(),
-      db.superPinnedLinks.clear(),
-      db.scratchpad.clear(),
-    ])
+    resetIconRuntime()
+    await db.transaction(
+      'rw',
+      [
+        db.categories,
+        db.subSections,
+        db.subCategories,
+        db.bookmarks,
+        db.memos,
+        db.totpAccounts,
+        db.settings,
+        db.recentVisits,
+        db.superPinnedLinks,
+        db.scratchpad,
+        db.iconCache,
+      ],
+      async () => {
+        await Promise.all([
+          db.categories.clear(),
+          db.subSections.clear(),
+          db.subCategories.clear(),
+          db.bookmarks.clear(),
+          db.memos.clear(),
+          db.totpAccounts.clear(),
+          db.settings.clear(),
+          db.recentVisits.clear(),
+          db.superPinnedLinks.clear(),
+          db.scratchpad.clear(),
+          db.iconCache.clear(),
+        ])
+      },
+    )
+    try {
+      localStorage.removeItem(`nav_workbench_cursor:${db.name}`)
+    } catch {}
     saveLocalTimestamp(Math.max(Date.now(), get().remoteUpdatedAt + 1))
+    saveLocalDirty(true)
     initializationPromise = null
     set({ ready: false })
     await get().initialize()
@@ -1943,18 +2429,26 @@ useNavStore.subscribe((state, prev) => {
   if (suppressPush) return
   if (!state.ready || !prev.ready) return
 
-  const dataChanged =
+  const collectionsChanged =
     state.categories !== prev.categories ||
     state.subSections !== prev.subSections ||
     state.subCategories !== prev.subCategories ||
     state.bookmarks !== prev.bookmarks ||
-    state.totpAccounts !== prev.totpAccounts ||
-    state.settings !== prev.settings
-  if (!dataChanged) return
+    state.totpAccounts !== prev.totpAccounts
+  const settingsChanged = state.settings !== prev.settings && didSyncedSettingsChange(state.settings, prev.settings)
+  if (!collectionsChanged && !settingsChanged) return
+
+  const signature = syncDocSignature(buildSyncDoc(state, state.syncSensitive))
+  if (signature !== lastSyncedDataSignature) {
+    lastSyncedDataSignature = signature
+    if (!state.importOffer) {
+      saveLocalDirty(signature !== lastPushedSignature)
+    }
+  }
 
   if (!state.syncConfig || !state.autoSync || state.importOffer) return
   if (state.syncStatus === 'syncing') return
-  if (syncDocSignature(buildSyncDoc(state)) === lastPushedSignature) return
+  if (signature === lastPushedSignature) return
 
   scheduleSyncPush()
 })
@@ -1963,8 +2457,15 @@ if (typeof window !== 'undefined') {
   const refreshWorkbench = () => {
     if (useNavStore.getState().autoSync) void useNavStore.getState().syncWorkbench()
   }
+  const handleOnline = () => {
+    clearFailedDomains()
+    if (Object.keys(useNavStore.getState().failedDomains).length > 0) {
+      useNavStore.setState({ failedDomains: {} })
+    }
+    refreshWorkbench()
+  }
   window.addEventListener('focus', refreshWorkbench)
-  window.addEventListener('online', refreshWorkbench)
+  window.addEventListener('online', handleOnline)
   document.addEventListener('visibilitychange', () => {
     if (document.visibilityState === 'visible') refreshWorkbench()
   })

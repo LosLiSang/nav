@@ -1,7 +1,7 @@
-import type { Settings } from '../types'
-import { hostnameOf, normalizeUrl } from './url'
-export { hostnameOf, normalizeUrl } from './url'
-import { loadServerUrl, loadSession } from './auth'
+import type { Settings } from '../types.ts'
+import { hostnameOf, normalizeUrl } from './url.ts'
+export { hostnameOf, normalizeUrl } from './url.ts'
+import { loadServerUrl, loadSession } from './auth.ts'
 
 /**
  * 书签文字在暗色模式下的实际渲染颜色。
@@ -150,24 +150,22 @@ export function getWorkerUrl(): string {
   return ''
 }
 
-export function getFaviconCandidates(url: string, customIconUrl?: string, force = false): string[] {
+export function getFaviconCandidates(url: string, customIconUrl?: string, _force = false): string[] {
   if (customIconUrl) return [customIconUrl]
   const host = hostnameOf(url)
   if (!host) return []
 
   const candidates: string[] = []
-  const forceParam = force ? `&force=1&_t=${Date.now()}` : ''
   const workerUrl = getWorkerUrl()
 
   // 1. 优先 Worker 的公共图标应用缓存；外层响应 no-store，避免旧版本回填。
   if (workerUrl) {
-    candidates.push(`${workerUrl}/api/icon?domain=${host}${forceParam}`)
+    candidates.push(`${workerUrl}/api/icon?domain=${host}`)
   }
 
-  // 2. 未配置 Worker 时的公用 CDN 候选源兜底
+  // 2. 公用 CDN 候选源兜底（不再直接请求源站 /favicon.ico，避免 CORS 报错刷屏）
   candidates.push(`https://icons.duckduckgo.com/ip3/${host}.ico`)
   candidates.push(`https://www.google.com/s2/favicons?domain=${host}&sz=64`)
-  candidates.push(`https://${host}/favicon.ico`)
 
   return candidates
 }
@@ -268,6 +266,77 @@ function enqueueFetchTask<T>(fn: () => Promise<T>): Promise<T> {
   })
 }
 
+const MIN_ICON_RETRY_DELAY_MS = 1000
+const MAX_ICON_RETRY_DELAY_MS = 3000
+const MAX_ICON_RETRIES = 2
+
+function shouldAttachWorkerAuth(url: string): boolean {
+  const session = loadSession()
+  if (!session?.token || session.user?.status !== 'active') return false
+  try {
+    const base = typeof window !== 'undefined' ? window.location.origin : 'https://placeholder.invalid'
+    const target = new URL(url, base)
+    const server = new URL(session.url, base)
+    return target.origin === server.origin && target.pathname === '/api/icon'
+  } catch {
+    return false
+  }
+}
+
+function clampRetryDelayMs(seconds: number): number {
+  if (!Number.isFinite(seconds)) return MIN_ICON_RETRY_DELAY_MS
+  return Math.min(MAX_ICON_RETRY_DELAY_MS, Math.max(MIN_ICON_RETRY_DELAY_MS, Math.round(seconds * 1000)))
+}
+
+async function resolveRetryDelayMs(res: Response): Promise<number> {
+  const header = res.headers?.get?.('Retry-After')?.trim()
+  if (header) {
+    const numeric = Number(header)
+    if (Number.isFinite(numeric)) {
+      return clampRetryDelayMs(numeric)
+    }
+    const parsedDate = Date.parse(header)
+    if (Number.isFinite(parsedDate)) {
+      return clampRetryDelayMs((parsedDate - Date.now()) / 1000)
+    }
+  }
+  const contentType = res.headers?.get?.('Content-Type')?.toLowerCase() || ''
+  if (res.status === 202 || contentType.includes('application/json')) {
+    try {
+      const body = (await res.json()) as { retryAfter?: unknown; retry_after?: unknown }
+      const raw = Number(body?.retryAfter ?? body?.retry_after)
+      if (Number.isFinite(raw)) {
+        return clampRetryDelayMs(raw)
+      }
+    } catch {}
+  }
+  return MIN_ICON_RETRY_DELAY_MS
+}
+
+function sleepWithSignal(ms: number, signal?: AbortSignal): Promise<boolean> {
+  if (signal?.aborted) return Promise.resolve(false)
+  return new Promise((resolve) => {
+    const onAbort = () => {
+      clearTimeout(timer)
+      resolve(false)
+    }
+    const timer = setTimeout(() => {
+      signal?.removeEventListener('abort', onAbort)
+      resolve(true)
+    }, ms)
+    signal?.addEventListener('abort', onAbort, { once: true })
+  })
+}
+
+function isNonImageContentType(contentType: string): boolean {
+  const normalized = contentType.toLowerCase()
+  return (
+    normalized.includes('application/json') ||
+    normalized.includes('text/html') ||
+    normalized.includes('text/plain')
+  )
+}
+
 /**
  * 方案 A：异步拉取候选源二进制 Blob，带全局并发队列控制（最多同时 3 个连接）
  * 平滑排队调度，彻底消除 50+ 个书签同时发起导致的 429 Too Many Requests 限流
@@ -281,39 +350,79 @@ export function fetchFaviconBlob(
     for (const url of candidates) {
       if (signal?.aborted) return null
       if (!url) continue
-      const controller = new AbortController()
-      const abort = () => controller.abort()
-      signal?.addEventListener('abort', abort, { once: true })
-      const timer = setTimeout(abort, 6000)
-      let objectUrl: string | undefined
-      try {
-        const res = await fetch(url, {
-          signal: controller.signal,
-          cache: url.includes('/api/icon?') ? 'no-store' : force ? 'reload' : 'default',
-        })
-        if (res.status === 429) {
-          await new Promise((resolve) => setTimeout(resolve, 300))
-          continue
+      let retriesRemaining = MAX_ICON_RETRIES
+      let allowAuth = true
+      while (!signal?.aborted) {
+        const controller = new AbortController()
+        const abort = () => controller.abort()
+        signal?.addEventListener('abort', abort, { once: true })
+        const timer = setTimeout(abort, 6000)
+        let objectUrl: string | undefined
+        try {
+          const useAuth = allowAuth && shouldAttachWorkerAuth(url)
+          const session = useAuth ? loadSession() : null
+          const headers = session?.token ? { Authorization: `Bearer ${session.token}` } : undefined
+          const res = await fetch(url, {
+            signal: controller.signal,
+            ...(headers ? { headers } : {}),
+            cache: url.includes('/api/icon?') ? 'no-store' : force ? 'reload' : 'default',
+          })
+          if (res.status === 401 && useAuth) {
+            allowAuth = false
+            continue
+          }
+          if (res.status === 202 || res.status === 429) {
+            if (retriesRemaining > 0) {
+              retriesRemaining -= 1
+              const delayMs = await resolveRetryDelayMs(res)
+              clearTimeout(timer)
+              if (await sleepWithSignal(delayMs, signal)) {
+                continue
+              }
+              return null
+            }
+            break
+          }
+          if (!res.ok) break
+          const contentType = res.headers?.get?.('Content-Type') || ''
+          if (isNonImageContentType(contentType)) break
+          const blob = await res.blob()
+          if (signal?.aborted || blob.size < 40) break
+          if (isNonImageContentType(blob.type || '')) break
+          objectUrl = URL.createObjectURL(blob)
+          // Do not cache HTML/error bodies or images the renderer cannot decode.
+          if (!(await canRenderIcon(objectUrl, controller.signal))) break
+          const result = { blob, objectUrl }
+          objectUrl = undefined // ownership passes to the cache
+          return result
+        } catch {
+          // Try the next ordinary source; cancellation exits on the next iteration.
+          break
+        } finally {
+          clearTimeout(timer)
+          signal?.removeEventListener('abort', abort)
+          if (objectUrl) URL.revokeObjectURL(objectUrl)
         }
-        if (!res.ok) continue
-        const blob = await res.blob()
-        if (signal?.aborted || blob.size < 40) continue
-        objectUrl = URL.createObjectURL(blob)
-        // Do not cache HTML/error bodies or images the renderer cannot decode.
-        if (!(await canRenderIcon(objectUrl, controller.signal))) continue
-        const result = { blob, objectUrl }
-        objectUrl = undefined // ownership passes to the cache
-        return result
-      } catch {
-        // Try the next ordinary source; cancellation exits on the next iteration.
-      } finally {
-        clearTimeout(timer)
-        signal?.removeEventListener('abort', abort)
-        if (objectUrl) URL.revokeObjectURL(objectUrl)
       }
     }
     return null
   })
+}
+
+export async function canRenderBlob(blob: Blob, signal?: AbortSignal): Promise<boolean> {
+  if (blob.size < 40 || isNonImageContentType(blob.type || '')) return false
+  const controller = new AbortController()
+  const abort = () => controller.abort()
+  signal?.addEventListener('abort', abort, { once: true })
+  const timer = setTimeout(abort, 6000)
+  const objectUrl = URL.createObjectURL(blob)
+  try {
+    return await canRenderIcon(objectUrl, controller.signal)
+  } finally {
+    clearTimeout(timer)
+    signal?.removeEventListener('abort', abort)
+    URL.revokeObjectURL(objectUrl)
+  }
 }
 
 function canRenderIcon(url: string, signal: AbortSignal): Promise<boolean> {

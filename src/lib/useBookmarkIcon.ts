@@ -14,6 +14,10 @@ export function useBookmarkIcon(bookmark: Bookmark, cachedIcon?: string, isFaile
   const [brokenManualIcon, setBrokenManualIcon] = useState<string | undefined>()
 
   useEffect(() => {
+    setBrokenManualIcon(undefined)
+  }, [bookmark.iconUrl, manualIcon])
+
+  useEffect(() => {
     if (!manualIcon && !remoteIcon && !isFailedDomain && !loading) {
       void ensureIcon(bookmark.url)
     }

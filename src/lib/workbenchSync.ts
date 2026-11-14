@@ -30,13 +30,19 @@ export async function synchronizeWorkbench(config: SyncConfig, resolution?: Work
         continue
       }
       const expected = resolution === 'local' ? cloud?.updatedAt ?? 0 : local.updatedAt ?? 0
-      if (cloud?.deletedAt && !local.deletedAt) {
+      if (cloud?.deletedAt && !local.deletedAt && resolution !== 'local') {
         throw new ApiError(409, 'memo_deleted', '便签已在其他设备删除；请选择采用云端，或复制文字后新建')
       }
       const identical = cloud && cloud.text === local.text && cloud.done === local.done && Boolean(cloud.deletedAt) === Boolean(local.deletedAt)
       const saved = identical ? { memo: cloud } : await request<{ memo: RemoteMemo }>(`/api/memos/${encodeURIComponent(local.id)}`,
         local.deletedAt ? 'DELETE' : 'PUT',
-        { text: local.text, done: local.done, createdAt: local.createdAt, expectedUpdatedAt: expected })
+        {
+          text: local.text,
+          done: local.done,
+          createdAt: local.createdAt,
+          expectedUpdatedAt: expected,
+          ...(resolution === 'local' && !local.deletedAt ? { force: true } : {}),
+        })
       await db.transaction('rw', db.memos, async () => {
         const current = await db.memos.get(local.id)
         if (!current) return

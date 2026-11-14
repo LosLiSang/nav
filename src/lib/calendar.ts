@@ -105,6 +105,17 @@ const SOLAR_TERMS_INFO = [
   { name: '冬至', month: 12, c: 21.94 },
 ]
 
+const ZH_LUNAR_FORMATTER = new Intl.DateTimeFormat('zh-CN-u-ca-chinese', {
+  year: 'numeric',
+  month: 'long',
+  day: 'numeric',
+})
+
+const EN_LUNAR_FORMATTER = new Intl.DateTimeFormat('en-US-u-ca-chinese', {
+  month: 'numeric',
+  day: 'numeric',
+})
+
 export function getSolarTerm(year: number, month: number, day: number): string | null {
   const y = year % 100
   const d = 0.2422
@@ -144,11 +155,7 @@ export function getCalendarDayInfo(
     : isToday
 
   // 中文农历部分
-  const zhParts = new Intl.DateTimeFormat('zh-CN-u-ca-chinese', {
-    year: 'numeric',
-    month: 'long',
-    day: 'numeric',
-  }).formatToParts(date)
+  const zhParts = ZH_LUNAR_FORMATTER.formatToParts(date)
 
   let lunarYearName = ''
   let lunarMonthName = ''
@@ -161,10 +168,7 @@ export function getCalendarDayInfo(
   const lunarZodiac = ZODIAC_MAP[lastChar] || ''
 
   // 获取英文数值农历信息（用于精准节日判断）
-  const enParts = new Intl.DateTimeFormat('en-US-u-ca-chinese', {
-    month: 'numeric',
-    day: 'numeric',
-  }).formatToParts(date)
+  const enParts = EN_LUNAR_FORMATTER.formatToParts(date)
 
   let lMonth = 1
   let isLeap = false
@@ -187,10 +191,7 @@ export function getCalendarDayInfo(
 
   // 检查是否是除夕（次日是正月初一）
   const tomorrow = new Date(date.getTime() + 86400000)
-  const tomParts = new Intl.DateTimeFormat('en-US-u-ca-chinese', {
-    month: 'numeric',
-    day: 'numeric',
-  }).formatToParts(tomorrow)
+  const tomParts = EN_LUNAR_FORMATTER.formatToParts(tomorrow)
   let tomMonth = 1
   let tomDay = 1
   for (const p of tomParts) {

@@ -29,4 +29,11 @@ export class IconRequestPool<T> {
       this.entries.delete(domain)
     }
   }
+
+  invalidateAll(): void {
+    for (const entry of this.entries.values()) {
+      entry.controller.abort()
+    }
+    this.entries.clear()
+  }
 }

@@ -10,7 +10,14 @@ import { completeLoginFromLocation, setLoginNotice } from './lib/auth'
 async function boot() {
   const login = await completeLoginFromLocation()
   if (login.status === 'error') setLoginNotice(login.message)
-  if (login.status === 'ok') setLoginNotice(`已登录为 ${login.session.user.login}`)
+  if (login.status === 'ok') {
+    const switched = login.previousAccountId && login.previousAccountId !== login.session.user.id
+    setLoginNotice(
+      switched
+        ? `已切换账号为 ${login.session.user.login}（已退出原账号会话）`
+        : `已登录为 ${login.session.user.login}`,
+    )
+  }
 
   const { default: App } = await import('./App.tsx')
   createRoot(document.getElementById('root')!).render(

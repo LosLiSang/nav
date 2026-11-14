@@ -7,7 +7,7 @@
  * - 本模块只依赖浏览器 API，不引用 db / store，可以在应用加载前使用。
  */
 
-import { DEFAULT_SYNC_URL, normalizeSyncUrl } from './sync-url'
+import { DEFAULT_SYNC_URL, normalizeSyncUrl } from './sync-url.ts'
 
 export type Role = 'admin' | 'user'
 export type AccountStatus = 'pending' | 'active' | 'disabled'
@@ -172,10 +172,50 @@ export async function apiRequest<T>(
   return body as T
 }
 
+const OAUTH_INTENT_KEY = 'nav_oauth_intent'
+const OAUTH_INTENT_TTL_MS = 10 * 60 * 1000
+const OAUTH_NONCE_RE = /^[A-Za-z0-9_-]{16,128}$/
+
+function createOAuthNonce(): string {
+  const bytes = new Uint8Array(24)
+  crypto.getRandomValues(bytes)
+  let binary = ''
+  for (const byte of bytes) binary += String.fromCharCode(byte)
+  return btoa(binary).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '')
+}
+
+function saveOAuthIntent(nonce: string): void {
+  try {
+    sessionStorage.setItem(OAUTH_INTENT_KEY, JSON.stringify({ nonce, ts: Date.now() }))
+  } catch {}
+}
+
+function consumeOAuthIntent(): string | null {
+  try {
+    const raw = sessionStorage.getItem(OAUTH_INTENT_KEY)
+    sessionStorage.removeItem(OAUTH_INTENT_KEY)
+    if (!raw) return null
+    const parsed = JSON.parse(raw) as { nonce?: unknown; ts?: unknown }
+    if (typeof parsed.nonce !== 'string' || !OAUTH_NONCE_RE.test(parsed.nonce)) return null
+    if (typeof parsed.ts !== 'number' || !Number.isFinite(parsed.ts)) return null
+    const age = Date.now() - parsed.ts
+    if (age < -5000 || age > OAUTH_INTENT_TTL_MS) return null
+    return parsed.nonce
+  } catch {
+    return null
+  }
+}
+
 /** 跳转 GitHub 登录；回到当前页面（不带 hash） */
 export function startLogin(serverUrl = loadServerUrl()): void {
   const returnTo = `${window.location.origin}${window.location.pathname}${window.location.search}`
-  window.location.assign(`${serverUrl}/auth/github/start?return_to=${encodeURIComponent(returnTo)}`)
+  const nonce = createOAuthNonce()
+  saveOAuthIntent(nonce)
+  const params = new URLSearchParams({
+    return_to: returnTo,
+    client_nonce: nonce,
+  })
+  window.location.assign(`${serverUrl}/auth/github/start?${params.toString()}`)
 }
 
 export type LoginResult =
@@ -199,21 +239,30 @@ export async function completeLoginFromLocation(): Promise<LoginResult> {
   if (!hash.includes('login_code=') && !hash.includes('login_error=')) return { status: 'none' }
   const params = new URLSearchParams(hash)
   window.history.replaceState(null, '', `${window.location.pathname}${window.location.search}`)
+  const clientNonce = consumeOAuthIntent()
 
   const loginError = params.get('login_error')
   if (loginError) return { status: 'error', message: LOGIN_ERROR_TEXT[loginError] || `登录失败（${loginError}）` }
 
   const code = params.get('login_code') || ''
+  if (!code || (code.startsWith('nb1_') && !clientNonce)) {
+    return { status: 'error', message: ERROR_TEXT.invalid_code }
+  }
+
   const url = loadServerUrl()
   try {
     const body = await apiRequest<{ token: string; expiresAt: number; user: AccountUser }>(url, '/auth/exchange', {
       method: 'POST',
-      body: { code },
+      body: clientNonce ? { code, clientNonce } : { code },
     })
-    const previousAccountId = currentAccountId()
+    const previousSession = loadSession()
+    const previousAccountId = previousSession?.user.id ?? null
     const session: Session = { url, token: body.token, expiresAt: body.expiresAt, user: body.user }
     saveSession(session)
     clearLegacySyncConfig()
+    if (previousSession && previousAccountId && previousAccountId !== session.user.id) {
+      await logoutRemote(previousSession, 2500)
+    }
     return { status: 'ok', session, previousAccountId }
   } catch (error) {
     return { status: 'error', message: describeApiError(error) }
@@ -224,8 +273,8 @@ export async function fetchMe(session: Session): Promise<{ user: AccountUser; le
   return apiRequest(session.url, '/api/me', { token: session.token })
 }
 
-export async function logoutRemote(session: Session): Promise<void> {
-  await apiRequest(session.url, '/auth/logout', { method: 'POST', token: session.token }).catch(() => {})
+export async function logoutRemote(session: Session, timeoutMs?: number): Promise<void> {
+  await apiRequest(session.url, '/auth/logout', { method: 'POST', token: session.token, timeoutMs }).catch(() => {})
 }
 
 export async function listUsers(session: Session): Promise<AccountUser[]> {
