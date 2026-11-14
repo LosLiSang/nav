@@ -150,6 +150,17 @@ export function SettingsPanel({
   const appearance = (
     <>
       <Group title="主题">
+        <Row label="外观模式">
+          <Segmented
+            label="外观模式"
+            value={settings.themeMode === 'dark' ? 'dark' : 'light'}
+            options={[
+              { value: 'light', label: '浅色' },
+              { value: 'dark', label: '深色' },
+            ]}
+            onChange={(v) => onChange({ themeMode: v })}
+          />
+        </Row>
         <Row label="强调色" hint={accentName}>
           <div className="flex flex-wrap items-center gap-2">
             {ACCENTS.map((c) => {

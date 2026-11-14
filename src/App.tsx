@@ -355,7 +355,7 @@ export default function App() {
       onDragEnd={handleDragEnd}
     >
       <div
-        className={`relative min-h-screen w-full select-none overflow-x-hidden font-sans antialiased ${isDark ? 'dark text-neutral-100' : 'text-neutral-800'}`}
+        className={`relative min-h-screen w-full select-none overflow-x-clip font-sans antialiased ${isDark ? 'dark text-neutral-100' : 'text-neutral-800'}`}
         style={{ '--glass-alpha': settings.cardOpacity / 100 } as CSSProperties}
       >
         {/* Wallpaper background image layer */}
@@ -397,11 +397,11 @@ export default function App() {
         {/* Main Layout Container: Center Workspace + Persistent Right Sidebar */}
         {/* 内容区宽度 = 窗口宽度的百分比（含右侧工作台），小屏始终铺满 */}
         <div
-          className="relative z-10 mx-auto flex w-full flex-col xl:flex-row justify-center items-stretch xl:items-start gap-3 px-2 sm:px-4 lg:pr-14 py-3.5 transition-[width] duration-200"
+          className="relative z-10 mx-auto flex w-full flex-col xl:flex-row justify-center items-stretch xl:items-start gap-2.5 sm:gap-3 px-2 sm:px-4 lg:pr-14 py-2.5 sm:py-3.5 transition-[width] duration-200"
           style={{ width: `max(${resolveContentWidth(settings)}%, min(100%, 768px))` }}
         >
           {/* Main Content Area */}
-          <main className="flex-1 min-w-0 space-y-3.5">
+          <main className="flex-1 min-w-0 space-y-2.5 sm:space-y-3.5">
             {/* 1. Search Box */}
             <SearchBar
               ref={searchBarRef}

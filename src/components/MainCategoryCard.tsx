@@ -20,9 +20,10 @@ import {
   Type,
   X,
 } from 'lucide-react'
-import { hostnameOf, resolveTextColor } from '../lib/utils'
+import { hostnameOf, resolveTextColor, scrollActiveChild } from '../lib/utils'
 import { bookmarkGridTemplate } from '../lib/bookmarkGrid'
 import { useBookmarkIcon } from '../lib/useBookmarkIcon'
+import { useLongPress } from '../lib/useLongPress'
 import { getBrandIcon } from '../lib/brandIcons'
 import { ContentWidthControl } from './ContentWidthControl'
 import { DEFAULT_CONTENT_WIDTH } from '../lib/contentWidth'
@@ -107,6 +108,7 @@ function CategoryTabItem({
   highlightColor,
   onSelect,
   onContextMenu,
+  onLongPress,
 }: {
   category: Category
   active: boolean
@@ -115,7 +117,9 @@ function CategoryTabItem({
   highlightColor?: string
   onSelect: () => void
   onContextMenu: (e: React.MouseEvent) => void
+  onLongPress?: (rect: DOMRect | null, x: number, y: number) => void
 }) {
+  const buttonRef = useRef<HTMLButtonElement | null>(null)
   const {
     attributes,
     listeners,
@@ -129,13 +133,22 @@ function CategoryTabItem({
     disabled: !isSortMode,
   })
 
+  const longPress = useLongPress({
+    disabled: isSortMode,
+    onLongPress: (x, y) => onLongPress?.(buttonRef.current?.getBoundingClientRect() ?? null, x, y),
+  })
+
   const isDraggingThisType = Boolean(draggingId?.startsWith('category:'))
   const isDraggingOtherType = Boolean(draggingId && !isDraggingThisType)
 
   return (
    <button
-     ref={setNodeRef}
+     ref={(node) => {
+       setNodeRef(node)
+       buttonRef.current = node
+     }}
      type="button"
+     data-active={active}
      style={{
        backgroundColor: active ? (highlightColor || '#ff6900') : undefined,
         transform: !isDragging && isDraggingThisType ? CSS.Translate.toString(transform) : undefined,
@@ -143,17 +156,18 @@ function CategoryTabItem({
         opacity: isDragging ? 0.3 : 1,
         zIndex: isDragging ? 0 : undefined,
       }}
+      {...longPress}
       {...attributes}
       {...listeners}
       onClick={onSelect}
       onContextMenu={onContextMenu}
-      className={`relative flex flex-shrink-0 items-center gap-1.5 rounded-full px-3 py-1 text-xs font-medium select-none transition-colors duration-150 ${
+      className={`relative flex flex-shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full px-2.5 sm:px-3 py-1 text-xs font-medium select-none transition-colors duration-150 ${
         active
           ? 'text-on-accent shadow-sm'
           : isOver && isDraggingOtherType
             ? 'bg-orange-100 dark:bg-orange-950/80 text-orange-700 dark:text-orange-300 ring-2 ring-orange-400 dark:ring-orange-500 scale-105 shadow-md'
             : 'text-neutral-600 dark:text-neutral-300 hover:bg-neutral-100 dark:hover:bg-neutral-800 hover:text-neutral-900 dark:hover:text-white'
-      } ${isSortMode ? 'cursor-grab active:cursor-grabbing border border-dashed border-orange-300 dark:border-orange-700' : ''}`}
+      } ${isSortMode ? 'touch-none cursor-grab active:cursor-grabbing border border-dashed border-orange-300 dark:border-orange-700' : ''}`}
     >
       {!active && (
         <span
@@ -187,6 +201,10 @@ function BookmarkCardItem({
     id: bookmark.id,
     disabled: !isSortMode,
   })
+  const longPress = useLongPress({
+    disabled: isSortMode,
+    onLongPress: (x, y) => onContextMenu(x, y),
+  })
 
   // 与样式面板里的实时预览共用同一套判断，避免两边显示不一致
   const effectiveTextColor = resolveTextColor(settings)
@@ -218,6 +236,7 @@ function BookmarkCardItem({
         opacity: isDragging ? 0.25 : 1,
         zIndex: isDragging ? 0 : undefined,
       }}
+      {...longPress}
       {...attributes}
       {...listeners}
       onClick={() => {
@@ -233,7 +252,7 @@ function BookmarkCardItem({
      }}
      className={`group relative flex h-9 select-none items-center gap-2 px-2.5 transition ${itemRadius} ${
        isSortMode
-          ? 'cursor-grab border border-dashed border-neutral-300 dark:border-neutral-700 bg-neutral-50 dark:bg-neutral-800/60 active:cursor-grabbing'
+          ? 'touch-none cursor-grab border border-dashed border-neutral-300 dark:border-neutral-700 bg-neutral-50 dark:bg-neutral-800/60 active:cursor-grabbing'
           : 'cursor-pointer hover:bg-neutral-100/80 dark:hover:bg-neutral-800/80'
      }`}
    >
@@ -300,6 +319,39 @@ export function MainCategoryCard({
   const [editCatColor, setEditCatColor] = useState('#3b82f6')
   const [deletingCat, setDeletingCat] = useState<Category | null>(null)
   const toolbarRef = useRef<HTMLDivElement>(null)
+  const categoryRowRef = useRef<HTMLDivElement>(null)
+  const [isMobile, setIsMobile] = useState(() =>
+    typeof window !== 'undefined' && typeof window.matchMedia === 'function'
+      ? window.matchMedia('(max-width: 639px)').matches
+      : false,
+  )
+
+  useEffect(() => {
+    if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') return
+    const mq = window.matchMedia('(max-width: 639px)')
+    const onChange = (e: MediaQueryListEvent) => setIsMobile(e.matches)
+    setIsMobile(mq.matches)
+    mq.addEventListener('change', onChange)
+    return () => mq.removeEventListener('change', onChange)
+  }, [])
+
+  // 分类较多时支持鼠标滚轮横向滚动
+  useEffect(() => {
+    const row = categoryRowRef.current
+    if (!row) return
+    const onWheel = (e: WheelEvent) => {
+      if (row.scrollWidth <= row.clientWidth || Math.abs(e.deltaX) > Math.abs(e.deltaY)) return
+      e.preventDefault()
+      row.scrollLeft += e.deltaY
+    }
+    row.addEventListener('wheel', onWheel, { passive: false })
+    return () => row.removeEventListener('wheel', onWheel)
+  }, [])
+
+  // 切换分类时自动将当前项滚入可视区
+  useEffect(() => {
+    scrollActiveChild(categoryRowRef.current)
+  }, [activeCategoryId])
 
   useEffect(() => {
     function handleClickOutside(e: MouseEvent) {
@@ -324,25 +376,26 @@ export function MainCategoryCard({
 
   return (
     <section
-      className={`relative ${showLayoutMenu || showHelpMenu ? 'z-30' : 'z-10'} nav-glass p-4 transition-all text-neutral-800 dark:text-neutral-100 ${cardRadius}`}
+      className={`relative ${showLayoutMenu || showHelpMenu ? 'z-30' : 'z-10'} nav-glass p-3 sm:p-4 transition-all text-neutral-800 dark:text-neutral-100 ${cardRadius}`}
     >
       {/* Category header tabs: strictly SINGLE LINE, no wrap */}
       <div className="flex items-center justify-between gap-2 border-b border-neutral-100 dark:border-neutral-800 pb-2.5">
         {/* Left category pills: horizontal scroll without scrollbar */}
-        <div className="flex items-center gap-1 min-w-0 flex-1 overflow-x-auto whitespace-nowrap no-scrollbar">
+        <div ref={categoryRowRef} className="flex items-center gap-1 min-w-0 flex-1 overflow-x-auto whitespace-nowrap no-scrollbar">
           {/* ⭐ Star Tab (Favorite/Bookmark Tab) */}
           <button
             type="button"
+            data-active={isFavActive}
             onClick={() => onSelectCategory('cat-fav')}
            title="我的收藏"
-           className={`flex h-6.5 items-center gap-1.5 rounded-full px-3 text-xs font-medium transition ${
+           className={`flex h-6.5 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full px-2.5 sm:px-3 text-xs font-medium transition ${
              isFavActive
                ? 'bg-amber-500 text-white shadow-sm'
                 : 'bg-amber-50/80 dark:bg-amber-950/40 text-amber-600 dark:text-amber-400 hover:bg-amber-100 dark:hover:bg-amber-900/50'
            }`}
          >
           <Star
-             className={`h-3.5 w-3.5 ${
+             className={`h-3.5 w-3.5 shrink-0 ${
                isFavActive ? 'fill-white text-white' : 'fill-amber-400 text-amber-400'
              }`}
            />
@@ -370,6 +423,13 @@ export function MainCategoryCard({
                     category: cat,
                     x: rect.left,
                     y: rect.bottom + 4,
+                  })
+                }}
+                onLongPress={(rect, x, y) => {
+                  setCategoryContextMenu({
+                    category: cat,
+                    x: rect ? rect.left : x,
+                    y: rect ? rect.bottom + 4 : y,
                   })
                 }}
               />
@@ -429,9 +489,9 @@ export function MainCategoryCard({
           <button
             type="button"
             onClick={onOpenAddBookmark}
-            className="flex items-center gap-1 rounded border border-neutral-200 dark:border-neutral-700 bg-white dark:bg-neutral-800 px-2 py-0.5 text-xs text-neutral-700 dark:text-neutral-200 shadow-sm hover:bg-neutral-50 dark:hover:bg-neutral-700"
+            className="flex shrink-0 items-center gap-1 whitespace-nowrap rounded border border-neutral-200 dark:border-neutral-700 bg-white dark:bg-neutral-800 px-2 py-0.5 text-xs text-neutral-700 dark:text-neutral-200 shadow-sm hover:bg-neutral-50 dark:hover:bg-neutral-700"
           >
-            <Plus className="h-3 w-3" />
+            <Plus className="h-3 w-3 shrink-0" />
             <span>添加</span>
           </button>
 
@@ -464,7 +524,7 @@ export function MainCategoryCard({
 
           {/* Dropdown 1: Help Menu (Image #1) */}
           {showHelpMenu && (
-            <div className="absolute right-20 top-8 z-50 w-56 rounded-2xl border border-neutral-100 dark:border-neutral-800 bg-white dark:bg-[#18181b] p-1.5 text-xs shadow-2xl backdrop-blur-md">
+            <div className="absolute right-0 sm:right-20 top-8 z-50 w-56 max-w-[calc(100vw-2rem)] rounded-2xl border border-neutral-100 dark:border-neutral-800 bg-white dark:bg-[#18181b] p-1.5 text-xs shadow-2xl backdrop-blur-md">
               <div className="divide-y divide-neutral-100 dark:divide-neutral-800">
                 <div className="py-1">
                   <button
@@ -519,7 +579,7 @@ export function MainCategoryCard({
 
           {/* Dropdown 2: Layout / "网址样式" (Comment 8 & Attached Image 8) */}
           {showLayoutMenu && (
-            <div className="absolute right-6 top-8 z-50 w-72 rounded-2xl border border-neutral-100 dark:border-neutral-800 bg-white dark:bg-[#18181b] p-4 text-xs shadow-2xl backdrop-blur-md text-neutral-800 dark:text-neutral-200">
+            <div className="absolute right-0 sm:right-6 top-8 z-50 w-[min(18rem,calc(100vw-2rem))] sm:w-72 rounded-2xl border border-neutral-100 dark:border-neutral-800 bg-white dark:bg-[#18181b] p-4 text-xs shadow-2xl backdrop-blur-md text-neutral-800 dark:text-neutral-200">
               <div className="flex items-center justify-between pb-2 font-medium text-neutral-800 dark:text-neutral-100 text-sm">
                 <span>网址样式</span>
               </div>
@@ -658,14 +718,14 @@ export function MainCategoryCard({
 
       {/* Sort mode notification banner (matching reference screenshot #3) */}
       {isSortMode && (
-        <div className="mt-2.5 flex items-center justify-between rounded-lg bg-emerald-50 dark:bg-emerald-950/40 border border-emerald-100/80 dark:border-emerald-800/40 px-3 py-1.5 text-xs text-emerald-800 dark:text-emerald-300">
+        <div className="mt-2.5 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-2 rounded-lg bg-emerald-50 dark:bg-emerald-950/40 border border-emerald-100/80 dark:border-emerald-800/40 px-3 py-1.5 text-xs text-emerald-800 dark:text-emerald-300">
           <span>
             ✓ [已打开排序模式] 1、拖拽书签或分类标签即可自由排序；2、拖拽书签至上方或下方任意分类/子分类标签可跨区快速归类；
           </span>
           <button
             type="button"
             onClick={onToggleSortMode}
-            className="font-medium text-emerald-700 dark:text-emerald-400 underline hover:text-emerald-900 dark:hover:text-emerald-200"
+            className="shrink-0 whitespace-nowrap self-end sm:self-auto font-medium text-emerald-700 dark:text-emerald-400 underline hover:text-emerald-900 dark:hover:text-emerald-200"
           >
             关闭并锁定排序
           </button>
@@ -691,7 +751,10 @@ export function MainCategoryCard({
                   bookmarks.map((b) => b.title),
                   {
                     columnMode: settings.columnMode,
-                    manualColumns: settings.manualColumns,
+                    manualColumns:
+                      isMobile && settings.columnMode !== 'auto'
+                        ? Math.min(settings.manualColumns || 7, settings.showBookmarkIcon === false ? 3 : 2)
+                        : settings.manualColumns,
                     fontSize: settings.fontSize,
                     isBold: settings.isBold,
                     showIcon: settings.showBookmarkIcon !== false,
@@ -857,8 +920,8 @@ export function MainCategoryCard({
       {categoryContextMenu && createPortal(
         <div
           style={{
-            left: `${Math.min(categoryContextMenu.x, window.innerWidth - 150)}px`,
-            top: `${Math.min(categoryContextMenu.y, window.innerHeight - 130)}px`,
+            left: `${Math.max(8, Math.min(categoryContextMenu.x, window.innerWidth - 156))}px`,
+            top: `${Math.max(8, Math.min(categoryContextMenu.y, window.innerHeight - 140))}px`,
           }}
           className="nav-dialog fixed z-[9999] flex w-36 flex-col overflow-hidden rounded-2xl border border-neutral-100 dark:border-neutral-800 bg-white/95 dark:bg-[#18181b]/95 p-1 text-xs shadow-2xl backdrop-blur-md text-neutral-700 dark:text-neutral-200 animate-in fade-in zoom-in-95 duration-100"
           onMouseDown={(e) => e.stopPropagation()}

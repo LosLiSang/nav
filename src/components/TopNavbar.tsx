@@ -38,6 +38,7 @@ export function TopNavbar({
   onOpenProfile,
 }: Props) {
   const [timeText, setTimeText] = useState('')
+  const [compactTimeText, setCompactTimeText] = useState('')
   const [showCityPicker, setShowCityPicker] = useState(false)
   const [customCityInput, setCustomCityInput] = useState('')
   const [weatherInfo, setWeatherInfo] = useState<WeatherInfo | null>(null)
@@ -73,6 +74,7 @@ export function TopNavbar({
       const weekDays = ['周日', '周一', '周二', '周三', '周四', '周五', '周六']
       const weekDay = weekDays[now.getDay()]
       setTimeText(`${month} 月 ${day} 日 ${hours}:${minutes} ${weekDay}`)
+      setCompactTimeText(`${month}/${day} ${hours}:${minutes} ${weekDay}`)
     }
     updateTime()
     const timer = setInterval(updateTime, 1000)
@@ -92,46 +94,47 @@ export function TopNavbar({
   const renderWeatherIcon = (icon?: WeatherIconType) => {
     switch (icon) {
       case 'cloud-sun':
-        return <CloudSun className="h-3.5 w-3.5 text-amber-500 ml-0.5" />
+        return <CloudSun className="h-3.5 w-3.5 shrink-0 text-amber-500 ml-0.5" />
       case 'cloud':
-        return <Cloud className="h-3.5 w-3.5 text-sky-400 ml-0.5" />
+        return <Cloud className="h-3.5 w-3.5 shrink-0 text-sky-400 ml-0.5" />
       case 'rain':
-        return <CloudRain className="h-3.5 w-3.5 text-blue-400 ml-0.5" />
+        return <CloudRain className="h-3.5 w-3.5 shrink-0 text-blue-400 ml-0.5" />
       case 'lightning':
-        return <CloudLightning className="h-3.5 w-3.5 text-amber-400 ml-0.5" />
+        return <CloudLightning className="h-3.5 w-3.5 shrink-0 text-amber-400 ml-0.5" />
       case 'snow':
-        return <CloudSnow className="h-3.5 w-3.5 text-cyan-300 ml-0.5" />
+        return <CloudSnow className="h-3.5 w-3.5 shrink-0 text-cyan-300 ml-0.5" />
       case 'fog':
-        return <CloudFog className="h-3.5 w-3.5 text-neutral-400 ml-0.5" />
+        return <CloudFog className="h-3.5 w-3.5 shrink-0 text-neutral-400 ml-0.5" />
       case 'sun':
       default:
-        return <Sun className="h-3.5 w-3.5 text-amber-500 ml-0.5" />
+        return <Sun className="h-3.5 w-3.5 shrink-0 text-amber-500 ml-0.5" />
     }
   }
 
   return (
-    <header className="sticky top-0 z-40 flex h-11 w-full items-center justify-between border-b border-black/5 dark:border-white/10 bg-white/95 dark:bg-[#18181b]/90 px-4 text-[13px] shadow-[0_1px_3px_rgba(0,0,0,0.04)] backdrop-blur-md">
+    <header className="sticky top-0 z-40 flex h-11 w-full items-center justify-between gap-2 border-b border-black/5 dark:border-white/10 bg-white/95 dark:bg-[#18181b]/90 px-2.5 sm:px-4 text-[13px] shadow-[0_1px_3px_rgba(0,0,0,0.04)] backdrop-blur-md">
       {/* Left: Date | Weather | City (Always visible) */}
-      <div className="flex items-center gap-2 sm:gap-3 text-xs text-neutral-600 dark:text-neutral-300">
-        <div className="flex items-center gap-1.5 font-medium text-neutral-700 dark:text-neutral-200">
-          <Calendar className="h-3.5 w-3.5 text-neutral-400" />
-          <span>{timeText}</span>
+      <div className="flex min-w-0 flex-1 items-center gap-1.5 sm:gap-3 text-xs text-neutral-600 dark:text-neutral-300">
+        <div className="flex shrink-0 items-center gap-1.5 whitespace-nowrap tabular-nums font-medium text-neutral-700 dark:text-neutral-200">
+          <Calendar className="hidden sm:block h-3.5 w-3.5 shrink-0 text-neutral-400" />
+          <span className="sm:hidden">{compactTimeText}</span>
+          <span className="hidden sm:inline">{timeText}</span>
         </div>
 
-        <span className="text-neutral-400 dark:text-neutral-600">|</span>
+        <span className="shrink-0 text-neutral-400 dark:text-neutral-600">|</span>
 
         {/* City & Weather Switcher */}
-        <div ref={cityPickerRef} className="relative">
+        <div ref={cityPickerRef} className="relative min-w-0">
           <button
             type="button"
             onClick={() => setShowCityPicker((prev) => !prev)}
-            className="flex items-center gap-1 rounded-lg px-1.5 py-0.5 transition hover:bg-neutral-100 dark:hover:bg-neutral-800 text-neutral-700 dark:text-neutral-200 font-medium cursor-pointer"
+            className="flex max-w-full min-w-0 items-center gap-1 whitespace-nowrap rounded-lg px-1.5 py-1 transition hover:bg-neutral-100 dark:hover:bg-neutral-800 text-neutral-700 dark:text-neutral-200 font-medium cursor-pointer"
             title={`点击切换城市或刷新天气 (数据源: ${weatherInfo?.source || (loadingWeather ? '正在获取' : '未连接')})`}
           >
-            <MapPin className="h-3 w-3 text-orange-500" />
-            <span>{city}</span>
+            <MapPin className="h-3 w-3 shrink-0 text-orange-500" />
+            <span className="truncate max-w-[4.5rem] sm:max-w-none">{city}</span>
             {renderWeatherIcon(weatherInfo?.icon)}
-            <span className="text-neutral-600 dark:text-neutral-400 font-normal">
+            <span className="truncate text-neutral-600 dark:text-neutral-400 font-normal">
               {weatherInfo ? (
                 `${weatherInfo.weather} ${weatherInfo.temp}`
               ) : loadingWeather ? (
@@ -142,12 +145,12 @@ export function TopNavbar({
                 '天气'
               )}
             </span>
-            <ChevronDown className="h-3 w-3 text-neutral-400" />
+            <ChevronDown className="h-3 w-3 shrink-0 text-neutral-400" />
           </button>
 
           {/* City Picker Dropdown */}
           {showCityPicker && (
-            <div className="absolute left-0 top-7 z-50 w-64 rounded-2xl border border-neutral-100 dark:border-neutral-800 bg-white dark:bg-[#18181b] p-3.5 text-xs shadow-2xl backdrop-blur-md animate-in fade-in zoom-in-95 duration-100">
+            <div className="fixed left-3 right-3 top-12 z-50 w-auto sm:absolute sm:left-0 sm:right-auto sm:top-7 sm:w-64 rounded-2xl border border-neutral-100 dark:border-neutral-800 bg-white dark:bg-[#18181b] p-3.5 text-xs shadow-2xl backdrop-blur-md animate-in fade-in zoom-in-95 duration-100">
               <div className="flex items-center justify-between pb-2 border-b border-neutral-100 dark:border-neutral-800 font-medium text-neutral-800 dark:text-neutral-200">
                 <span className="flex items-center gap-1.5">
                   <MapPin className="h-3.5 w-3.5 text-orange-500" />
@@ -251,21 +254,21 @@ export function TopNavbar({
       </div>
 
       {/* Right side: Settings button + profile avatar */}
-      <div className="flex items-center gap-2">
+      <div className="flex shrink-0 items-center gap-1.5 sm:gap-2">
         <button
           type="button"
           onClick={() => onOpenSettings()}
-          className="flex items-center gap-1 rounded border border-neutral-200/90 dark:border-neutral-700 bg-white dark:bg-neutral-800 px-2.5 py-1 text-xs text-neutral-700 dark:text-neutral-200 shadow-sm transition hover:bg-neutral-50 dark:hover:bg-neutral-700"
+          className="flex shrink-0 items-center gap-1 whitespace-nowrap rounded border border-neutral-200/90 dark:border-neutral-700 bg-white dark:bg-neutral-800 px-2 sm:px-2.5 py-1 text-xs text-neutral-700 dark:text-neutral-200 shadow-sm transition hover:bg-neutral-50 dark:hover:bg-neutral-700"
           title="全局界面与壁纸设置"
         >
-          <Settings className="h-3 w-3" />
+          <Settings className="h-3 w-3 shrink-0" />
           <span>设置</span>
         </button>
 
         <div
           onClick={onOpenProfile}
           title="个人中心与数据管理"
-          className="relative cursor-pointer transition hover:scale-105"
+          className="relative shrink-0 cursor-pointer transition hover:scale-105"
         >
           <img
             src={avatarUrl || 'https://api.dicebear.com/7.x/bottts/svg?seed=star&backgroundColor=ffd5dc'}

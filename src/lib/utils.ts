@@ -334,3 +334,29 @@ function canRenderIcon(url: string, signal: AbortSignal): Promise<boolean> {
     else img.src = url
   })
 }
+
+/** Scroll `[data-active="true"]` inside its immediate scroll container without shifting the page viewport. */
+export function scrollActiveChild(container: HTMLElement | null): void {
+  if (!container) return
+  const active = container.querySelector<HTMLElement>('[data-active="true"]')
+  if (!active) return
+
+  const cRect = container.getBoundingClientRect()
+  const aRect = active.getBoundingClientRect()
+
+  if (container.scrollWidth > container.clientWidth) {
+    if (aRect.left < cRect.left) {
+      container.scrollLeft += aRect.left - cRect.left - 8
+    } else if (aRect.right > cRect.right) {
+      container.scrollLeft += aRect.right - cRect.right + 8
+    }
+  }
+
+  if (container.scrollHeight > container.clientHeight) {
+    if (aRect.top < cRect.top) {
+      container.scrollTop += aRect.top - cRect.top - 8
+    } else if (aRect.bottom > cRect.bottom) {
+      container.scrollTop += aRect.bottom - cRect.bottom + 8
+    }
+  }
+}

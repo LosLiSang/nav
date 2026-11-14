@@ -1,6 +1,7 @@
 import { forwardRef, useEffect, useImperativeHandle, useRef, useState } from 'react'
 import { Clock, Search, Settings, Trash2, X } from 'lucide-react'
 import { activeEngine } from '../store/useNavStore'
+import { scrollActiveChild } from '../lib/utils'
 import type { SearchEngine, Settings as AppSettings } from '../types'
 
 type Props = {
@@ -37,6 +38,20 @@ export const SearchBar = forwardRef<SearchBarHandle, Props>(function SearchBar(
   })
   const containerRef = useRef<HTMLDivElement>(null)
   const engineRowRef = useRef<HTMLDivElement>(null)
+  const [isMobile, setIsMobile] = useState(() =>
+    typeof window !== 'undefined' && typeof window.matchMedia === 'function'
+      ? window.matchMedia('(max-width: 639px)').matches
+      : false,
+  )
+
+  useEffect(() => {
+    if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') return
+    const mq = window.matchMedia('(max-width: 639px)')
+    const onChange = (e: MediaQueryListEvent) => setIsMobile(e.matches)
+    setIsMobile(mq.matches)
+    mq.addEventListener('change', onChange)
+    return () => mq.removeEventListener('change', onChange)
+  }, [])
 
   // 引擎多时单行横向滚动：竖向滚轮转成横向滚动（仅在确实溢出时拦截，避免影响页面滚动）。
   useEffect(() => {
@@ -53,9 +68,7 @@ export const SearchBar = forwardRef<SearchBarHandle, Props>(function SearchBar(
 
   // 切换引擎（含 Tab 键）时把当前项滚进可视区。
   useEffect(() => {
-    engineRowRef.current
-      ?.querySelector<HTMLElement>('[data-active="true"]')
-      ?.scrollIntoView({ block: 'nearest', inline: 'nearest' })
+    scrollActiveChild(engineRowRef.current)
   }, [engine.id])
 
   useEffect(() => {
@@ -211,7 +224,7 @@ export const SearchBar = forwardRef<SearchBarHandle, Props>(function SearchBar(
                 style={{
                   backgroundColor: isActive ? (settings.highlightColor || '#ff6900') : undefined,
                 }}
-                className={`flex shrink-0 items-center gap-1.5 rounded-full px-3 py-1 text-xs font-medium transition ${
+                className={`flex shrink-0 items-center gap-1.5 rounded-full px-2.5 sm:px-3 py-1 text-xs font-medium transition ${
                   isActive
                     ? 'text-on-accent shadow-sm'
                     : 'text-neutral-700 dark:text-neutral-300 hover:bg-black/5 dark:hover:bg-white/10 hover:text-neutral-900 dark:hover:text-white'
@@ -238,8 +251,8 @@ export const SearchBar = forwardRef<SearchBarHandle, Props>(function SearchBar(
             submit()
           }}
         >
-          <div className={`relative flex flex-1 items-center border border-neutral-200/90 dark:border-neutral-700 bg-white dark:bg-[#27272a]/90 shadow-inner transition focus-within:border-orange-400 focus-within:ring-2 focus-within:ring-orange-500/10 ${inputRadius}`}>
-            <div className="pl-3.5 pr-2 text-neutral-400">{getEngineIcon(engine.id)}</div>
+          <div className={`relative flex min-w-0 flex-1 items-center border border-neutral-200/90 dark:border-neutral-700 bg-white dark:bg-[#27272a]/90 shadow-inner transition focus-within:border-orange-400 focus-within:ring-2 focus-within:ring-orange-500/10 ${inputRadius}`}>
+            <div className="shrink-0 pl-3 sm:pl-3.5 pr-2 text-neutral-400">{getEngineIcon(engine.id)}</div>
             <input
               ref={inputRef}
               value={query}
@@ -253,10 +266,10 @@ export const SearchBar = forwardRef<SearchBarHandle, Props>(function SearchBar(
                   setShowHistoryDropdown(false)
                 }
               }}
-              placeholder={`在 ${engine.name} 中搜索 ( 试试 Tab 键切换搜索 )`}
-              className="min-w-0 flex-1 py-2 text-sm text-neutral-800 dark:text-white outline-none placeholder:text-neutral-400 dark:placeholder:text-neutral-500"
+              placeholder={isMobile ? `在 ${engine.name} 中搜索` : `在 ${engine.name} 中搜索 ( 试试 Tab 键切换搜索 )`}
+              className="w-0 min-w-0 flex-1 bg-transparent py-2 text-sm text-neutral-800 dark:text-white outline-none placeholder:text-neutral-400 dark:placeholder:text-neutral-500"
             />
-            <div className="flex items-center gap-2 pr-3 text-neutral-400">
+            <div className="shrink-0 flex items-center gap-2 pr-2 sm:pr-3 text-neutral-400">
               <button
                 type="button"
                 title="搜索设置（书签过滤、搜索记录）"
@@ -277,7 +290,7 @@ export const SearchBar = forwardRef<SearchBarHandle, Props>(function SearchBar(
 
           <button
             type="submit"
-            className={`border border-neutral-200/90 dark:border-neutral-700 bg-neutral-100 dark:bg-[#27272a] px-7 py-2.5 text-sm font-medium text-neutral-700 dark:text-neutral-200 shadow-sm transition hover:bg-neutral-200 dark:hover:bg-[#3f3f46] hover:text-neutral-900 dark:hover:text-white ${inputRadius}`}
+            className={`shrink-0 whitespace-nowrap border border-neutral-200/90 dark:border-neutral-700 bg-neutral-100 dark:bg-[#27272a] px-4 sm:px-7 py-2 text-sm font-medium text-neutral-700 dark:text-neutral-200 shadow-sm transition hover:bg-neutral-200 dark:hover:bg-[#3f3f46] hover:text-neutral-900 dark:hover:text-white ${inputRadius}`}
           >
             搜索
           </button>
@@ -285,7 +298,7 @@ export const SearchBar = forwardRef<SearchBarHandle, Props>(function SearchBar(
 
         {/* Settings Popover for controlling search history */}
         {showSettings && (
-          <div className="nav-dialog absolute right-24 top-12 z-50 w-56 rounded-xl border border-neutral-100 dark:border-neutral-800 bg-white dark:bg-[#18181b] p-3 text-xs shadow-xl backdrop-blur-md">
+          <div className="nav-dialog absolute right-0 sm:right-24 top-12 z-50 w-56 max-w-[calc(100vw-2rem)] rounded-xl border border-neutral-100 dark:border-neutral-800 bg-white dark:bg-[#18181b] p-3 text-xs shadow-xl backdrop-blur-md">
             <div className="flex items-center justify-between pb-2 border-b border-neutral-100 dark:border-neutral-800 font-medium text-neutral-800 dark:text-neutral-200">
               <span>搜索设置</span>
               <button
@@ -341,7 +354,7 @@ export const SearchBar = forwardRef<SearchBarHandle, Props>(function SearchBar(
 
         {/* Search History Dropdown */}
         {showHistoryDropdown && saveHistory && historyList.length > 0 && !showSettings && (
-          <div className="nav-dialog absolute left-0 right-24 top-12 z-40 max-h-56 overflow-y-auto rounded-xl border border-neutral-100 dark:border-neutral-800 bg-white/95 dark:bg-[#18181b]/95 p-2 shadow-xl backdrop-blur-md">
+          <div className="nav-dialog absolute left-0 right-0 sm:right-24 top-12 z-40 max-h-56 overflow-y-auto rounded-xl border border-neutral-100 dark:border-neutral-800 bg-white/95 dark:bg-[#18181b]/95 p-2 shadow-xl backdrop-blur-md">
             <div className="flex items-center justify-between px-2 py-1 text-[11px] font-medium text-neutral-400 border-b border-neutral-100 dark:border-neutral-800">
               <span className="flex items-center gap-1">
                 <Clock className="h-3 w-3" />

@@ -111,7 +111,7 @@ export function BookmarkDialog({
 
   return createPortal(
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4 backdrop-blur-sm">
-      <div className="nav-dialog w-full max-w-lg rounded-2xl bg-white dark:bg-neutral-900 p-6 shadow-2xl animate-in fade-in zoom-in-95 duration-150">
+      <div className="nav-dialog max-h-[90vh] w-full max-w-lg overflow-y-auto rounded-2xl bg-white dark:bg-neutral-900 p-4 sm:p-6 shadow-2xl animate-in fade-in zoom-in-95 duration-150">
         {/* Header */}
         <div className="flex items-center justify-between pb-4 border-b border-neutral-100 dark:border-neutral-800">
           <h2 className="text-lg font-semibold text-neutral-800 dark:text-neutral-200">
@@ -135,7 +135,7 @@ export function BookmarkDialog({
         >
           {/* Row 1: Website Address + 抓取标题 Button */}
           <div className="flex items-center gap-2">
-            <div className="relative flex-1">
+            <div className="relative min-w-0 flex-1">
               <input
                 ref={urlInputRef}
                 value={url}
@@ -149,7 +149,7 @@ export function BookmarkDialog({
               type="button"
               onClick={handleFetchTitle}
               disabled={fetchingTitle || !url.trim()}
-              className={`flex items-center gap-1.5 rounded-xl border px-4 py-2.5 font-medium shadow-sm transition disabled:opacity-50 ${
+              className={`flex shrink-0 whitespace-nowrap items-center gap-1.5 rounded-xl border px-3 sm:px-4 py-2.5 font-medium shadow-sm transition disabled:opacity-50 ${
                 fetchStatus === 'failed'
                   ? 'border-rose-300 dark:border-rose-800 bg-rose-50 dark:bg-rose-950/40 text-rose-600 dark:text-rose-400'
                   : fetchStatus === 'success'
@@ -196,7 +196,7 @@ export function BookmarkDialog({
               )}
             </button>
 
-            <div className="relative flex-1">
+            <div className="relative min-w-0 flex-1">
               <input
                 value={title}
                 maxLength={100}
@@ -212,25 +212,25 @@ export function BookmarkDialog({
           </div>
 
           {/* Row 3: Add Note (Left) & Category Switcher (Right) */}
-          <div className="flex items-center justify-between pt-1">
+          <div className="flex items-center justify-between gap-2 pt-1">
             <button
               type="button"
               onClick={() => setShowNote((prev) => !prev)}
-              className="flex items-center gap-1 text-neutral-600 dark:text-neutral-300 hover:text-neutral-900 dark:hover:text-white"
+              className="flex shrink-0 whitespace-nowrap items-center gap-1 text-neutral-600 dark:text-neutral-300 hover:text-neutral-900 dark:hover:text-white"
             >
-              <Edit3 className="h-3.5 w-3.5" />
+              <Edit3 className="h-3.5 w-3.5 shrink-0" />
               <span>{showNote ? '收起备注' : '添加备注'}</span>
             </button>
 
-            <div className="relative flex items-center gap-1 text-neutral-600 dark:text-neutral-300">
-              <Folder className="h-3.5 w-3.5 text-neutral-400 dark:text-neutral-500" />
-              <span className="font-medium text-neutral-800 dark:text-neutral-200">
+            <div className="relative flex min-w-0 flex-1 items-center justify-end gap-1 text-neutral-600 dark:text-neutral-300">
+              <Folder className="h-3.5 w-3.5 shrink-0 text-neutral-400 dark:text-neutral-500" />
+              <span className="min-w-0 truncate font-medium text-neutral-800 dark:text-neutral-200">
                 {targetType === 'main' ? `主分类 · ${currentCategory.name}` : `二级分类 · ${currentCategory.name}`}
               </span>
               <button
                 type="button"
                 onClick={() => setShowCategorySelect((prev) => !prev)}
-                className="text-orange-500 hover:text-orange-600 font-medium ml-1"
+                className="shrink-0 whitespace-nowrap text-orange-500 hover:text-orange-600 font-medium ml-1"
               >
                 切换
               </button>
@@ -337,16 +337,16 @@ export function BookmarkDialog({
           )}
 
           {/* Row 4: Privacy Settings (Left) & Action Buttons (Right) */}
-          <div className="flex items-center justify-between border-t border-neutral-100 dark:border-neutral-800 pt-4">
+          <div className="flex flex-wrap items-center justify-between gap-2 border-t border-neutral-100 dark:border-neutral-800 pt-4">
             <div className="relative">
               <button
                 type="button"
                 onClick={() => setShowPrivacy((prev) => !prev)}
-                className="flex items-center gap-1 text-neutral-600 dark:text-neutral-300 hover:text-neutral-900 dark:hover:text-white"
+                className="flex shrink-0 whitespace-nowrap items-center gap-1 text-neutral-600 dark:text-neutral-300 hover:text-neutral-900 dark:hover:text-white"
               >
-                <Shield className="h-3.5 w-3.5 text-neutral-400 dark:text-neutral-500" />
+                <Shield className="h-3.5 w-3.5 shrink-0 text-neutral-400 dark:text-neutral-500" />
                 <span>隐私设置</span>
-                <ChevronDown className="h-3 w-3" />
+                <ChevronDown className="h-3 w-3 shrink-0" />
               </button>
 
               {showPrivacy && (
@@ -364,13 +364,13 @@ export function BookmarkDialog({
               )}
             </div>
 
-            <div className="flex items-center gap-2.5">
+            <div className="flex items-center gap-2 sm:gap-2.5">
               {!bookmark && (
                 <button
                   type="button"
                   disabled={saving || !title.trim() || !url.trim()}
                   onClick={() => void handleSubmit(true)}
-                  className="rounded-xl border border-neutral-200 dark:border-neutral-700 bg-white dark:bg-neutral-900 px-4 py-2 font-medium text-neutral-700 dark:text-neutral-200 shadow-sm transition hover:bg-neutral-50 dark:hover:bg-neutral-800 disabled:opacity-50"
+                  className="shrink-0 whitespace-nowrap rounded-xl border border-neutral-200 dark:border-neutral-700 bg-white dark:bg-neutral-900 px-3 sm:px-4 py-2 font-medium text-neutral-700 dark:text-neutral-200 shadow-sm transition hover:bg-neutral-50 dark:hover:bg-neutral-800 disabled:opacity-50"
                 >
                   保存并继续添加
                 </button>
@@ -378,7 +378,7 @@ export function BookmarkDialog({
               <button
                 type="submit"
                 disabled={saving || !title.trim() || !url.trim()}
-                className="rounded-xl bg-orange-500 px-6 py-2 font-medium text-on-accent shadow-sm transition hover:bg-orange-600 disabled:opacity-50"
+                className="shrink-0 whitespace-nowrap rounded-xl bg-orange-500 px-4 sm:px-6 py-2 font-medium text-on-accent shadow-sm transition hover:bg-orange-600 disabled:opacity-50"
               >
                 {saving ? '保存中...' : '保存'}
               </button>

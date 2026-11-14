@@ -137,7 +137,7 @@ export function WidgetToolsCard({
   }
 
   return (
-    <div className="relative w-full lg:w-[380px] flex-shrink-0">
+    <div className="relative mt-8 lg:mt-0 w-full lg:w-[380px] flex-shrink-0">
       {/* Cute typing cat illustration */}
       <div className="pointer-events-none absolute -top-11 right-6 z-10 flex items-center">
         <svg

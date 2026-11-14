@@ -55,8 +55,8 @@ export function BookmarkContextMenu({
 
   if (!bookmark) return null
 
-  const adjustedX = Math.min(x, window.innerWidth - 150)
-  const adjustedY = Math.min(y, window.innerHeight - 180)
+  const adjustedX = Math.max(8, Math.min(x, window.innerWidth - 156))
+  const adjustedY = Math.max(8, Math.min(y, window.innerHeight - 188))
 
   return createPortal(
     <div

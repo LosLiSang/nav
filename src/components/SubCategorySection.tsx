@@ -32,8 +32,10 @@ import {
 import {
   hostnameOf,
   resolveTextColor,
+  scrollActiveChild,
 } from '../lib/utils'
 import { useBookmarkIcon } from '../lib/useBookmarkIcon'
+import { useLongPress } from '../lib/useLongPress'
 import { bookmarkGridTemplate } from '../lib/bookmarkGrid'
 import { getBrandIcon } from '../lib/brandIcons'
 import { ConfirmModal } from './ConfirmModal'
@@ -98,6 +100,7 @@ function SubSectionTabItem({
   highlightColor = '#ff6900',
   onSelect,
   onContextMenu,
+  onLongPress,
 }: {
   section: SubSection
   isActive: boolean
@@ -106,6 +109,7 @@ function SubSectionTabItem({
   highlightColor?: string
   onSelect: () => void
   onContextMenu: (e: React.MouseEvent) => void
+  onLongPress?: (x: number, y: number) => void
 }) {
   const {
     attributes,
@@ -119,6 +123,10 @@ function SubSectionTabItem({
     id: `section:${section.id}`,
     disabled: !isSortMode,
   })
+  const longPress = useLongPress({
+    disabled: isSortMode,
+    onLongPress: (x, y) => onLongPress?.(x, y),
+  })
 
   const isDraggingThisType = Boolean(draggingId?.startsWith('section:'))
   const isDraggingOtherType = Boolean(draggingId && !isDraggingThisType)
@@ -127,6 +135,7 @@ function SubSectionTabItem({
    <button
      ref={setNodeRef}
      type="button"
+     data-active={isActive}
      style={{
       backgroundColor: isActive ? highlightColor : undefined,
         transform: !isDragging && isDraggingThisType ? CSS.Translate.toString(transform) : undefined,
@@ -134,11 +143,12 @@ function SubSectionTabItem({
         opacity: isDragging ? 0.3 : 1,
         zIndex: isDragging ? 0 : undefined,
       }}
+      {...longPress}
       {...attributes}
       {...listeners}
       onClick={onSelect}
       onContextMenu={onContextMenu}
-      className={`flex flex-shrink-0 items-center gap-1.5 rounded-full px-3 py-1 text-xs font-medium select-none transition-colors duration-150 ${
+      className={`flex flex-shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full px-3 py-1 text-xs font-medium select-none transition-colors duration-150 ${
         isActive
         ? 'text-on-accent shadow-sm'
           : isOver && isDraggingOtherType
@@ -146,7 +156,7 @@ function SubSectionTabItem({
             : 'text-neutral-600 dark:text-neutral-300 hover:bg-neutral-100 dark:hover:bg-neutral-800'
       } ${
         isSortMode
-          ? 'cursor-grab active:cursor-grabbing border border-dashed border-orange-300 dark:border-orange-700'
+          ? 'touch-none cursor-grab active:cursor-grabbing border border-dashed border-orange-300 dark:border-orange-700'
           : 'cursor-pointer'
       }`}
     >
@@ -170,7 +180,7 @@ function SubCategoryDropZone({
   return (
     <div
       ref={setNodeRef}
-      className={`flex-1 p-3.5 min-w-0 transition-colors ${
+      className={`flex-1 p-3 sm:p-3.5 min-w-0 transition-colors ${
         isOver
           ? 'bg-orange-50/50 dark:bg-orange-950/20 ring-2 ring-inset ring-orange-400/50 rounded-xl'
           : ''
@@ -189,6 +199,7 @@ function SubCategoryTabItem({
   highlightColor = '#ff6900',
   onSelect,
   onContextMenu,
+  onLongPress,
 }: {
   subCategory: SubCategory
   isSelected: boolean
@@ -197,6 +208,7 @@ function SubCategoryTabItem({
   highlightColor?: string
   onSelect: () => void
   onContextMenu: (e: React.MouseEvent) => void
+  onLongPress?: (x: number, y: number) => void
 }) {
   const {
     attributes,
@@ -210,6 +222,10 @@ function SubCategoryTabItem({
     id: `subcat:${subCategory.id}`,
     disabled: !isSortMode,
   })
+  const longPress = useLongPress({
+    disabled: isSortMode,
+    onLongPress: (x, y) => onLongPress?.(x, y),
+  })
 
   const isDraggingThisType = Boolean(draggingId?.startsWith('subcat:'))
   const isDraggingOtherType = Boolean(draggingId && !isDraggingThisType)
@@ -218,6 +234,7 @@ function SubCategoryTabItem({
    <button
      ref={setNodeRef}
      type="button"
+     data-active={isSelected}
      style={{
        backgroundColor: isSelected ? `${highlightColor}18` : undefined,
        color: isSelected ? highlightColor : undefined,
@@ -226,11 +243,12 @@ function SubCategoryTabItem({
         opacity: isDragging ? 0.35 : 1,
         zIndex: isDragging ? 0 : undefined,
       }}
+      {...longPress}
       {...attributes}
       {...listeners}
       onClick={onSelect}
       onContextMenu={onContextMenu}
-      className={`group relative flex w-full flex-col items-center justify-center rounded-xl p-2 text-center select-none transition-colors duration-150 ${
+      className={`group relative flex w-auto shrink-0 sm:w-full flex-row sm:flex-col items-center justify-center gap-1.5 sm:gap-0 rounded-xl px-2.5 py-1.5 sm:p-2 text-center select-none transition-colors duration-150 ${
         isDragging
           ? 'border border-dashed border-orange-400 bg-orange-50/40 dark:bg-orange-950/30'
           : isSelected
@@ -241,13 +259,13 @@ function SubCategoryTabItem({
       } ${
         isSortMode
           ? isDragging
-            ? 'cursor-grabbing'
-            : 'cursor-grab active:cursor-grabbing border border-dashed border-orange-300 dark:border-orange-700'
+            ? 'touch-none cursor-grabbing'
+            : 'touch-none cursor-grab active:cursor-grabbing border border-dashed border-orange-300 dark:border-orange-700'
           : 'cursor-pointer'
       }`}
     >
-      {getSubIcon(subCategory.icon, 'h-4 w-4 mb-1 pointer-events-none')}
-      <span className="text-[11px] leading-tight truncate w-full pointer-events-none">
+      {getSubIcon(subCategory.icon, 'h-4 w-4 shrink-0 mb-0 sm:mb-1 pointer-events-none')}
+      <span className="text-[11px] leading-tight whitespace-nowrap sm:truncate sm:w-full pointer-events-none">
         {subCategory.name}
       </span>
     </button>
@@ -274,6 +292,10 @@ function SubBookmarkItem({
   const { attributes, listeners, setNodeRef, transform, transition, isDragging } = useSortable({
     id: bookmark.id,
     disabled: !isSortMode,
+  })
+  const longPress = useLongPress({
+    disabled: isSortMode,
+    onLongPress: (x, y) => onContextMenu(x, y),
   })
 
   const effectiveTextColor = resolveTextColor(settings)
@@ -304,6 +326,7 @@ function SubBookmarkItem({
         opacity: isDragging ? 0.25 : 1,
         zIndex: isDragging ? 0 : undefined,
       }}
+      {...longPress}
       {...attributes}
       {...listeners}
       onClick={() => {
@@ -319,7 +342,7 @@ function SubBookmarkItem({
       }}
       className={`group flex h-9 select-none items-center gap-2 px-2.5 transition ${itemRadius} ${
         isSortMode
-          ? 'cursor-grab border border-dashed border-neutral-300 dark:border-neutral-700 bg-neutral-50 dark:bg-neutral-800/60 active:cursor-grabbing'
+          ? 'touch-none cursor-grab border border-dashed border-neutral-300 dark:border-neutral-700 bg-neutral-50 dark:bg-neutral-800/60 active:cursor-grabbing'
           : 'cursor-pointer hover:bg-neutral-100/80 dark:hover:bg-neutral-800/80'
       }`}
     >
@@ -432,6 +455,8 @@ export function SubCategorySection({
     name: string
   } | null>(null)
   const subMenuRef = useRef<HTMLDivElement>(null)
+  const sectionRowRef = useRef<HTMLDivElement>(null)
+  const subCatRowRef = useRef<HTMLDivElement>(null)
 
   useEffect(() => {
     function handleClickOutside(e: MouseEvent) {
@@ -456,6 +481,10 @@ export function SubCategorySection({
     subSections.find((s) => s.id === activeSubSectionId) || subSections[0]
   const currentSectionId = currentSection?.id || ''
 
+  useEffect(() => {
+    scrollActiveChild(sectionRowRef.current)
+  }, [currentSectionId])
+
   const currentSubCategories = useMemo(
     () =>
       subCategories
@@ -469,6 +498,10 @@ export function SubCategorySection({
     currentSubCategories[0]
   const effectiveSubCatId = effectiveSubCat?.id || ''
 
+  useEffect(() => {
+    scrollActiveChild(subCatRowRef.current)
+  }, [effectiveSubCatId])
+
   const currentSubBookmarks = useMemo(
     () => bookmarks.filter((b) => b.subCategoryId === effectiveSubCatId).sort((a, b) => a.order - b.order),
     [bookmarks, effectiveSubCatId],
@@ -479,8 +512,8 @@ export function SubCategorySection({
       className={`flex-1 min-w-0 w-full flex flex-col overflow-hidden nav-glass text-neutral-800 dark:text-neutral-100 ${cardRadius}`}
     >
       {/* Top Section Tabs Header Bar */}
-      <div className="flex items-center justify-between gap-2 border-b border-neutral-100 dark:border-neutral-800 px-4 py-2">
-        <div className="flex items-center gap-1.5 overflow-x-auto whitespace-nowrap no-scrollbar">
+      <div className="flex items-center justify-between gap-2 border-b border-neutral-100 dark:border-neutral-800 px-3 sm:px-4 py-2">
+        <div ref={sectionRowRef} className="flex min-w-0 flex-1 items-center gap-1.5 overflow-x-auto whitespace-nowrap no-scrollbar">
           <SortableContext
             items={subSections.map((sec) => `section:${sec.id}`)}
             strategy={horizontalListSortingStrategy}
@@ -505,6 +538,15 @@ export function SubCategorySection({
                     y: e.clientY,
                   })
                 }}
+                onLongPress={(x, y) => {
+                  setSubContextMenu({
+                    type: 'section',
+                    id: sec.id,
+                    name: sec.name,
+                    x,
+                    y,
+                  })
+                }}
               />
             ))}
           </SortableContext>
@@ -517,7 +559,7 @@ export function SubCategorySection({
                 setNewSectionName('')
                 setAddingSection(false)
               }}
-              className="flex items-center"
+              className="flex shrink-0 items-center"
             >
               <input
                 autoFocus
@@ -536,7 +578,7 @@ export function SubCategorySection({
               type="button"
               onClick={() => setAddingSection(true)}
               title="添加新版块"
-              className="rounded-full px-2 py-0.5 text-xs text-neutral-400 hover:bg-neutral-100 hover:text-neutral-700"
+              className="shrink-0 rounded-full px-2 py-0.5 text-xs text-neutral-400 hover:bg-neutral-100 hover:text-neutral-700"
             >
               +
             </button>
@@ -548,18 +590,18 @@ export function SubCategorySection({
             type="button"
             onClick={() => onOpenAddBookmark(effectiveSubCatId)}
             style={{ backgroundColor: settings.highlightColor || '#ff6900' }}
-            className="flex items-center gap-1 rounded-lg px-3 py-1 text-xs font-medium text-on-accent shadow-sm hover:opacity-90 transition"
+            className="flex shrink-0 items-center gap-1 whitespace-nowrap rounded-lg px-2.5 sm:px-3 py-1 text-xs font-medium text-on-accent shadow-sm hover:opacity-90 transition"
           >
-            <Plus className="h-3 w-3" />
+            <Plus className="h-3 w-3 shrink-0" />
             <span>添加</span>
           </button>
         </div>
       </div>
 
-      {/* Content Area: Left Vertical Sidebar + Right 4-Column Bookmarks */}
-      <div className="flex min-h-[300px]">
+      {/* Content Area: Left Vertical Sidebar (Desktop) / Top Horizontal Strip (Mobile) + Right Bookmarks */}
+      <div className="flex flex-col sm:flex-row min-h-[220px] sm:min-h-[300px]">
         {/* Left Subcategory Vertical Sidebar */}
-        <div className="w-[76px] flex-shrink-0 border-r border-neutral-100 dark:border-neutral-800 p-2 flex flex-col gap-1.5 bg-neutral-50/40 dark:bg-black/10">
+        <div ref={subCatRowRef} className="w-full sm:w-[76px] flex-shrink-0 border-b sm:border-b-0 sm:border-r border-neutral-100 dark:border-neutral-800 p-2 flex flex-row sm:flex-col gap-1.5 overflow-x-auto no-scrollbar bg-neutral-50/40 dark:bg-black/10">
           <SortableContext
             items={currentSubCategories.map((sc) => `subcat:${sc.id}`)}
             strategy={verticalListSortingStrategy}
@@ -584,6 +626,15 @@ export function SubCategorySection({
                     y: e.clientY,
                   })
                 }}
+                onLongPress={(x, y) => {
+                  setSubContextMenu({
+                    type: 'subcat',
+                    id: sc.id,
+                    name: sc.name,
+                    x,
+                    y,
+                  })
+                }}
               />
             ))}
           </SortableContext>
@@ -598,7 +649,7 @@ export function SubCategorySection({
                 setNewSubCatName('')
                 setAddingSubCat(false)
               }}
-              className="p-1"
+              className="shrink-0 p-1"
             >
               <input
                 autoFocus
@@ -609,7 +660,7 @@ export function SubCategorySection({
                   setAddingSubCat(false)
                 }}
                 placeholder="名称"
-                className="w-full rounded border border-neutral-300 px-1 py-0.5 text-[10px] outline-none focus:border-orange-500 text-center"
+                className="w-20 sm:w-full rounded border border-neutral-300 px-1 py-0.5 text-[10px] outline-none focus:border-orange-500 text-center"
               />
             </form>
           ) : (
@@ -617,10 +668,10 @@ export function SubCategorySection({
               type="button"
               onClick={() => setAddingSubCat(true)}
               title="添加子分类"
-              className="flex flex-col items-center justify-center rounded-xl border border-dashed border-neutral-200 dark:border-neutral-700 p-2 text-neutral-500 dark:text-neutral-400 hover:border-orange-400 hover:text-orange-500 transition"
+              className="flex shrink-0 flex-row sm:flex-col items-center justify-center gap-1 sm:gap-0 whitespace-nowrap rounded-xl border border-dashed border-neutral-200 dark:border-neutral-700 px-2.5 py-1.5 sm:p-2 text-neutral-500 dark:text-neutral-400 hover:border-orange-400 hover:text-orange-500 transition"
             >
-              <Plus className="h-3.5 w-3.5" />
-              <span className="text-[10px] mt-0.5">新增</span>
+              <Plus className="h-3.5 w-3.5 shrink-0" />
+              <span className="text-[10px] sm:mt-0.5">新增</span>
             </button>
           )}
         </div>
@@ -674,8 +725,8 @@ export function SubCategorySection({
         <div
           ref={subMenuRef}
           style={{
-            left: `${Math.min(subContextMenu.x, window.innerWidth - 150)}px`,
-            top: `${Math.min(subContextMenu.y, window.innerHeight - 130)}px`,
+            left: `${Math.max(8, Math.min(subContextMenu.x, window.innerWidth - 156))}px`,
+            top: `${Math.max(8, Math.min(subContextMenu.y, window.innerHeight - 140))}px`,
           }}
           className="nav-dialog fixed z-[9999] flex w-36 flex-col overflow-hidden rounded-2xl border border-neutral-100 dark:border-neutral-800 bg-white/95 dark:bg-[#18181b]/95 p-1 text-xs shadow-2xl backdrop-blur-md text-neutral-700 dark:text-neutral-200 animate-in fade-in zoom-in-95 duration-100"
           onMouseDown={(e) => e.stopPropagation()}
