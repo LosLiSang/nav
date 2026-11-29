@@ -547,7 +547,7 @@ export default function App() {
           }
           void updateSettings({ zenMode: !isZenMode })
         }}
-        className={`relative min-h-screen w-full select-none overflow-x-clip font-sans antialiased ${isDark ? 'dark text-neutral-100' : 'text-neutral-800'}`}
+        className={`relative h-screen w-full select-none overflow-hidden font-sans antialiased ${isDark ? 'dark text-neutral-100' : 'text-neutral-800'}`}
         style={{ '--glass-alpha': settings.cardOpacity / 100 } as CSSProperties}
       >
         {/* Wallpaper background image layer */}
@@ -569,160 +569,165 @@ export default function App() {
           }}
         />
 
-        {/* Top Navbar */}
-        <TopNavbar
-          avatarUrl={settings.avatarUrl}
-          city={settings.weatherCity || '杭州'}
-          settings={settings}
-          isDark={isDark}
-          zenMode={isZenMode}
-          onToggleZenMode={() => void updateSettings({ zenMode: !isZenMode })}
-          onCycleThemeMode={cycleThemeMode}
-          onUpdateCity={(city) => void updateSettings({ weatherCity: city })}
-          onOpenSettings={(tab) => {
-            if (tab) setSettingsTab(tab)
-            setSettingsOpen(true)
-          }}
-          onOpenProfile={() => {
-            setSettingsTab('profile')
-            setSettingsOpen(true)
-          }}
-        />
-
-        {isZenMode ? (
-          <ZenClockHero
-            ref={searchBarRef}
-            engines={SEARCH_ENGINES}
+        {/* Scrollable App Shell: 独立滚动容器 + scrollbar-gutter: stable，避免滚动条触发时挤压/拉伸页面宽度，同时保持壁纸全屏铺满 */}
+        <div className="relative z-10 h-full w-full overflow-y-auto overflow-x-clip [scrollbar-gutter:stable]">
+          {/* Top Navbar */}
+          <TopNavbar
+            avatarUrl={settings.avatarUrl}
+            city={settings.weatherCity || '杭州'}
             settings={settings}
-            bookmarks={bookmarks}
-            cachedIcons={cachedIcons}
-            failedDomains={failedDomains}
-            query={searchQuery}
-            onChangeQuery={setSearchQuery}
-            onSelectEngine={setActiveSearchEngine}
-            onChangeSettings={updateSettings}
-            onExitZenMode={() => void updateSettings({ zenMode: false })}
-          />
-        ) : (
-          <>
-            {/* Main Layout Container: Center Workspace + Persistent Right Sidebar */}
-            {/* 内容区宽度 = 窗口宽度的百分比（含右侧工作台），小屏始终铺满 */}
-            <div
-              className="relative z-10 mx-auto flex w-full flex-col xl:flex-row justify-center items-stretch xl:items-start gap-2.5 sm:gap-3 px-2 sm:px-4 lg:pr-14 py-2.5 sm:py-3.5 transition-[width] duration-200"
-              style={{ width: `max(${resolveContentWidth(settings)}%, min(100%, 768px))` }}
-            >
-              {/* Main Content Area */}
-              <main className="flex-1 min-w-0 space-y-2.5 sm:space-y-3.5">
-                {/* 1. Search Box */}
-                <SearchBar
-                  ref={searchBarRef}
-                  engines={SEARCH_ENGINES}
-                  settings={settings}
-                  query={searchQuery}
-                  onChangeQuery={setSearchQuery}
-                  onSelectEngine={setActiveSearchEngine}
-                  onChangeSettings={updateSettings}
-                />
-
-              {/* 2. Top Main Category Card & 7-column Bookmarks Grid */}
-              <MainCategoryCard
-            categories={categories}
-            activeCategoryId={settings.activeCategoryId}
-            bookmarks={activeMainBookmarks}
-            isSortMode={settings.isSortMode}
-            draggingId={draggingId}
-            settings={settings}
-            cachedIcons={cachedIcons}
-            failedDomains={failedDomains}
-            onSelectCategory={setActiveCategory}
-            onAddCategory={(name) => void addCategory(name)}
-            onDeleteCategory={(id) => void deleteCategory(id)}
-            onUpdateCategory={(id, updates) => void updateCategory(id, updates)}
-            onToggleSortMode={toggleSortMode}
-            onOpenAddBookmark={() => openAddDialog()}
-            onContextMenuBookmark={(b, x, y) => setContextMenu({ bookmark: b, x, y })}
-            onOpenBookmarkStyle={() => {
-              setSettingsTab('bookmarks')
+            isDark={isDark}
+            zenMode={isZenMode}
+            onToggleZenMode={() => void updateSettings({ zenMode: !isZenMode })}
+            onCycleThemeMode={cycleThemeMode}
+            onUpdateCity={(city) => void updateSettings({ weatherCity: city })}
+            onOpenSettings={(tab) => {
+              if (tab) setSettingsTab(tab)
               setSettingsOpen(true)
             }}
-            onUpdateSettings={updateSettings}
+            onOpenProfile={() => {
+              setSettingsTab('profile')
+              setSettingsOpen(true)
+            }}
           />
 
-            {/* 3. Bottom Multi-tier Categories Section + Right Widgets Section */}
-            {/* z-20 让工具卡片弹出层盖住上方主分类卡片（未展开下拉时为 z-10）；主分类卡片在弹出菜单时动态提升至 z-30 */}
-            <div id="tools-section" className="relative z-20">
-            <BottomSection
-              subSections={subSections}
-              subCategories={subCategories}
-              activeSubSectionId={settings.activeSubSectionId}
-              activeSubCategoryId={settings.activeSubCategoryId}
-            bookmarks={bookmarks}
-            cachedIcons={cachedIcons}
-            failedDomains={failedDomains}
-            settings={settings}
-            isSortMode={settings.isSortMode}
-            draggingId={draggingId}
-              onSelectSubSection={setActiveSubSection}
-              onSelectSubCategory={setActiveSubCategory}
-              onAddSubSection={(name, icon) => void addSubSection(name, icon)}
-              onRenameSubSection={(id, name) => void renameSubSection(id, name)}
-              onDeleteSubSection={(id) => void deleteSubSection(id)}
-              onAddSubCategory={(secId, name) => void addSubCategory(secId, name)}
-              onRenameSubCategory={(id, name) => void renameSubCategory(id, name)}
-              onDeleteSubCategory={(id) => void deleteSubCategory(id)}
-              onOpenAddBookmark={(subCatId) => openAddDialog(undefined, subCatId)}
-              onContextMenuBookmark={(b, x, y) => setContextMenu({ bookmark: b, x, y })}
-              totpAccounts={totpAccounts}
-              onSelectWidgetTab={setActiveWidgetTab}
-              onAddTotp={(name, secret, issuer) =>
-                void addTotpAccount(name, secret, issuer)
-              }
-              onDeleteTotp={(id) => void deleteTotpAccount(id)}
-            />
-          </div>
-        </main>
-
-          {/* Right Persistent Sidebar: Scratchpad + Todo + Focus */}
-          {settings.showRightSidebar !== false && (
-            <RightSidebar
-              scratchpadContent={scratchpadContent}
-              memos={memos}
+          {isZenMode ? (
+            <ZenClockHero
+              ref={searchBarRef}
+              engines={SEARCH_ENGINES}
               settings={settings}
-              collapsed={settings.rightSidebarCollapsed}
-              activeTab={rightSidebarTab}
-              onSelectTab={setRightSidebarTab}
-              onToggleCollapse={() =>
-                void updateSettings({
-                  rightSidebarCollapsed: !settings.rightSidebarCollapsed,
-                })
-              }
-              onSaveScratchpad={saveScratchpad}
-              onAddMemo={addMemo}
-              onUpdateMemo={updateMemo}
-              onToggleMemo={toggleMemo}
-              onDeleteMemo={deleteMemo}
+              bookmarks={bookmarks}
+              cachedIcons={cachedIcons}
+              failedDomains={failedDomains}
+              query={searchQuery}
+              onChangeQuery={setSearchQuery}
+              onSelectEngine={setActiveSearchEngine}
+              onChangeSettings={updateSettings}
+              onExitZenMode={() => void updateSettings({ zenMode: false })}
             />
+          ) : (
+            <>
+              {/* Main Layout Container: Center Workspace + Persistent Right Sidebar */}
+              {/* 内容区宽度 = 窗口宽度的百分比（含右侧工作台），小屏始终铺满 */}
+              <div
+                className="relative z-10 mx-auto flex w-full flex-col xl:flex-row justify-center items-stretch xl:items-start gap-2.5 sm:gap-3 px-2 sm:px-4 lg:pr-14 py-2.5 sm:py-3.5 transition-[width] duration-200"
+                style={{ width: `max(${resolveContentWidth(settings)}%, min(100%, 768px))` }}
+              >
+                {/* Main Content Area */}
+                <main className="flex-1 min-w-0 space-y-2.5 sm:space-y-3.5">
+                  {/* 1. Search Box */}
+                  <SearchBar
+                    ref={searchBarRef}
+                    engines={SEARCH_ENGINES}
+                    settings={settings}
+                    query={searchQuery}
+                    onChangeQuery={setSearchQuery}
+                    onSelectEngine={setActiveSearchEngine}
+                    onChangeSettings={updateSettings}
+                  />
+
+                {/* 2. Top Main Category Card & 7-column Bookmarks Grid */}
+                <MainCategoryCard
+              categories={categories}
+              activeCategoryId={settings.activeCategoryId}
+              bookmarks={activeMainBookmarks}
+              isSortMode={settings.isSortMode}
+              draggingId={draggingId}
+              settings={settings}
+              cachedIcons={cachedIcons}
+              failedDomains={failedDomains}
+              onSelectCategory={setActiveCategory}
+              onAddCategory={(name) => void addCategory(name)}
+              onDeleteCategory={(id) => void deleteCategory(id)}
+              onUpdateCategory={(id, updates) => void updateCategory(id, updates)}
+              onToggleSortMode={toggleSortMode}
+              onOpenAddBookmark={() => openAddDialog()}
+              onContextMenuBookmark={(b, x, y) => setContextMenu({ bookmark: b, x, y })}
+              onOpenBookmarkStyle={() => {
+                setSettingsTab('bookmarks')
+                setSettingsOpen(true)
+              }}
+              onUpdateSettings={updateSettings}
+            />
+
+              {/* 3. Bottom Multi-tier Categories Section + Right Widgets Section */}
+              {/* z-20 让工具卡片弹出层盖住上方主分类卡片（未展开下拉时为 z-10）；主分类卡片在弹出菜单时动态提升至 z-30 */}
+              <div id="tools-section" className="relative z-20">
+              <BottomSection
+                subSections={subSections}
+                subCategories={subCategories}
+                activeSubSectionId={settings.activeSubSectionId}
+                activeSubCategoryId={settings.activeSubCategoryId}
+              bookmarks={bookmarks}
+              cachedIcons={cachedIcons}
+              failedDomains={failedDomains}
+              settings={settings}
+              isSortMode={settings.isSortMode}
+              draggingId={draggingId}
+                onSelectSubSection={setActiveSubSection}
+                onSelectSubCategory={setActiveSubCategory}
+                onAddSubSection={(name, icon) => void addSubSection(name, icon)}
+                onRenameSubSection={(id, name) => void renameSubSection(id, name)}
+                onDeleteSubSection={(id) => void deleteSubSection(id)}
+                onAddSubCategory={(secId, name) => void addSubCategory(secId, name)}
+                onRenameSubCategory={(id, name) => void renameSubCategory(id, name)}
+                onDeleteSubCategory={(id) => void deleteSubCategory(id)}
+                onOpenAddBookmark={(subCatId) => openAddDialog(undefined, subCatId)}
+                onContextMenuBookmark={(b, x, y) => setContextMenu({ bookmark: b, x, y })}
+                totpAccounts={totpAccounts}
+                onSelectWidgetTab={setActiveWidgetTab}
+                onAddTotp={(name, secret, issuer) =>
+                  void addTotpAccount(name, secret, issuer)
+                }
+                onDeleteTotp={(id) => void deleteTotpAccount(id)}
+              />
+            </div>
+          </main>
+
+            {/* Right Persistent Sidebar: Scratchpad + Todo + Focus */}
+            {settings.showRightSidebar !== false && (
+              <RightSidebar
+                scratchpadContent={scratchpadContent}
+                memos={memos}
+                settings={settings}
+                collapsed={settings.rightSidebarCollapsed}
+                activeTab={rightSidebarTab}
+                onSelectTab={setRightSidebarTab}
+                onToggleCollapse={() =>
+                  void updateSettings({
+                    rightSidebarCollapsed: !settings.rightSidebarCollapsed,
+                  })
+                }
+                onSaveScratchpad={saveScratchpad}
+                onAddMemo={addMemo}
+                onUpdateMemo={updateMemo}
+                onToggleMemo={toggleMemo}
+                onDeleteMemo={deleteMemo}
+              />
+            )}
+          </div>
+            </>
           )}
         </div>
 
-            {/* Far Right Floating Quick Dock */}
-            <FloatingDock
-              isSortMode={settings.isSortMode}
-              themeMode={settings.themeMode}
-              isDark={isDark}
-              onToggleTheme={cycleThemeMode}
-              onToggleSortMode={toggleSortMode}
-              onOpenMemo={() => {
-                void updateSettings({ rightSidebarCollapsed: false })
-                setRightSidebarTab('todo')
-              }}
-              onOpenTools={() => {
-                const el = document.getElementById('tools-section')
-                el?.scrollIntoView({ behavior: 'smooth' })
-                setActiveWidgetTab('tools')
-              }}
-            />
-          </>
+        {/* Far Right Floating Quick Dock */}
+        {!isZenMode && (
+          <FloatingDock
+            isSortMode={settings.isSortMode}
+            themeMode={settings.themeMode}
+            isDark={isDark}
+            onToggleTheme={cycleThemeMode}
+            onToggleSortMode={toggleSortMode}
+            onOpenMemo={() => {
+              void updateSettings({ rightSidebarCollapsed: false })
+              setRightSidebarTab('todo')
+            }}
+            onOpenTools={() => {
+              const el = document.getElementById('tools-section')
+              el?.scrollIntoView({ behavior: 'smooth' })
+              setActiveWidgetTab('tools')
+            }}
+          />
         )}
 
        {/* Drag Overlay for dragging bookmark item */}

@@ -265,13 +265,15 @@ html[data-radius='md'] .nav-dialog {
   background-color: rgba(255, 255, 255, 0.32);
 }
 
-* {
-  scrollbar-width: thin;
-  scrollbar-color: rgba(156, 163, 175, 0.35) transparent;
-}
+@supports not selector(::-webkit-scrollbar) {
+  * {
+    scrollbar-width: thin;
+    scrollbar-color: rgba(156, 163, 175, 0.35) transparent;
+  }
 
-.dark * {
-  scrollbar-color: rgba(255, 255, 255, 0.18) transparent;
+  .dark * {
+    scrollbar-color: rgba(255, 255, 255, 0.18) transparent;
+  }
 }
 
 /* 横向标签条隐藏滚动条（仍可滚轮/触控板滑动）。需写在全局 * 规则之后才能覆盖。 */
