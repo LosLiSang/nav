@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { db } from './db'
+import { randomUuid } from './uuid'
 
 export type PomodoroMode = 'work' | 'shortBreak' | 'longBreak'
 export const POMODORO_DEFAULT_DURATIONS = { work: 25, shortBreak: 5, longBreak: 15 }
@@ -111,7 +112,7 @@ export function usePomodoro(onOpenTimer: () => void) {
   const pendingRef = useRef(false)
   const mounted = useRef(false)
   const runId = useRef(0)
-  const [instanceId] = useState(() => crypto.randomUUID())
+  const [instanceId] = useState(() => randomUuid())
   const openTimerRef = useRef(onOpenTimer)
   useEffect(() => { openTimerRef.current = onOpenTimer }, [onOpenTimer])
   const audio = useRef<AudioContext | null>(null)

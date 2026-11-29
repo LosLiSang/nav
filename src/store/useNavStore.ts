@@ -28,6 +28,7 @@ import { IconRequestPool } from '../lib/iconRequestPool'
 import { synchronizeWorkbench, type WorkbenchResolution } from '../lib/workbenchSync'
 import { planIconCleanup, type IconFilter, type IconReloadResult } from '../lib/iconCache'
 import { cacheCapabilities, refreshServerCache } from '../lib/metadataCache'
+import { randomUuid } from '../lib/uuid'
 import { DEFAULT_SETTINGS, SEARCH_ENGINES } from '../lib/defaults'
 import type {
   Bookmark,
@@ -1105,7 +1106,7 @@ export const useNavStore = create<NavState>((set, get) => ({
     const categories = get().categories
     const colors = ['#3b82f6', '#ec4899', '#10b981', '#22c55e', '#f43f5e', '#f97316', '#eab308']
     const category: Category = {
-      id: crypto.randomUUID(),
+      id: randomUuid(),
       name: trimmed,
       color: colors[categories.length % colors.length],
       order: categories.length,
@@ -1181,7 +1182,7 @@ export const useNavStore = create<NavState>((set, get) => ({
     if (!trimmed) return
     const subCategories = get().subCategories
     const newSub: SubCategory = {
-      id: crypto.randomUUID(),
+      id: randomUuid(),
       sectionId,
       name: trimmed,
       icon: 'folder',
@@ -1242,7 +1243,7 @@ export const useNavStore = create<NavState>((set, get) => ({
     if (!trimmed) return
     const subSections = get().subSections
     const newSection: SubSection = {
-      id: crypto.randomUUID(),
+      id: randomUuid(),
       name: trimmed,
       icon: icon || 'folder',
       order: subSections.length,
@@ -1343,7 +1344,7 @@ export const useNavStore = create<NavState>((set, get) => ({
     )
     const trimmedNote = values.note?.trim()
     const bookmark: Bookmark = {
-      id: crypto.randomUUID(),
+      id: randomUuid(),
       categoryId: values.categoryId,
       subCategoryId: values.subCategoryId,
       title: values.title.trim() || '未命名',
@@ -1776,7 +1777,7 @@ export const useNavStore = create<NavState>((set, get) => ({
     const trimmed = text.trim()
     if (!trimmed) return
     const memo: MemoItem = {
-      id: crypto.randomUUID(),
+      id: randomUuid(),
       text: trimmed,
       done: false,
       createdAt: Date.now(),
@@ -1824,7 +1825,7 @@ export const useNavStore = create<NavState>((set, get) => ({
 
   async addTotpAccount(name, secret, issuer) {
     const account: TotpItem = {
-      id: crypto.randomUUID(),
+      id: randomUuid(),
       name: name.trim(),
       secret: secret.trim().toUpperCase(),
       issuer: issuer?.trim() || undefined,
@@ -2241,7 +2242,7 @@ export const useNavStore = create<NavState>((set, get) => ({
           for (const memo of validated.memos) {
             const previous = existingById.get(memo.id)
             await db.memos.put({
-              id: previous?.deletedAt ? crypto.randomUUID() : memo.id,
+              id: previous?.deletedAt ? randomUuid() : memo.id,
               text: memo.text,
               done: Boolean(memo.done),
               createdAt: memo.createdAt || now,

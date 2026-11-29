@@ -5,6 +5,7 @@ import { useNavStore } from '../store/useNavStore'
 import { cacheCapabilities, invalidatePublicCache, refreshServerCache, type CacheCapabilities, type CacheKind, type CacheResult, type CacheTarget } from '../lib/metadataCache'
 import type { Bookmark } from '../types'
 import { ApiError } from '../lib/auth'
+import { randomUuid } from '../lib/uuid'
 
 const statusText: Record<CacheResult['status'], string> = {
   refreshed: '服务端刷新成功', retained_old: '刷新失败，保留旧值', failed: '服务端刷新失败',
@@ -83,7 +84,7 @@ export function ServerCachePanel({ currentPageBookmarks }: { currentPageBookmark
     try {
       for (let index = 0; index < items.length && !stop.current; index += caps.limits.batch) {
         const batch = items.slice(index, index + caps.limits.batch)
-        const operationId = crypto.randomUUID()
+        const operationId = randomUuid()
         // Preserve IDs on request failure: retry can recover a completed server operation without refetching.
         try {
           const server = await refreshServerCache(batch, operationId)
@@ -112,7 +113,7 @@ export function ServerCachePanel({ currentPageBookmarks }: { currentPageBookmark
       for (const row of results) {
         if (row.status === 'refreshed' && row.local === 'failed') next.push(await localUpdate(row))
         else if (['failed', 'pending', 'rate_limited', 'retained_old'].includes(row.status)) {
-          const id = row.operationId || crypto.randomUUID()
+          const id = row.operationId || randomUuid()
           grouped.set(id, [...(grouped.get(id) || []), row])
         } else next.push(row)
       }
@@ -121,7 +122,7 @@ export function ServerCachePanel({ currentPageBookmarks }: { currentPageBookmark
         const uncertain = rows.some(row => row.uncertain)
         const request = (uncertain ? original : rows).map(row => ({ bookmarkId: row.bookmarkId, kind: row.kind,
           expectedUrl: bookmarks.find(b => b.id === row.bookmarkId)?.url }))
-        const server = await refreshServerCache(request, uncertain ? id : crypto.randomUUID(), uncertain)
+        const server = await refreshServerCache(request, uncertain ? id : randomUuid(), uncertain)
         for (const row of server) if (rows.some(old => old.bookmarkId === row.bookmarkId && old.kind === row.kind)) next.push(await localUpdate(row))
       }
       if (mounted.current) setResults(next)
@@ -134,7 +135,7 @@ export function ServerCachePanel({ currentPageBookmarks }: { currentPageBookmark
     if (!caps || running || confirmation !== 'INVALIDATE PUBLIC ICONS') return
     if (!window.confirm('使全部公共自动图标缓存失效？不清理用户私有标题，不删除业务数据，也不会立即抓取全部站点。')) return
     setRunning(true); setError(''); setNotice('')
-    const operation = pendingInvalidation.current ?? { operationId: crypto.randomUUID(), expectedEpoch: caps.epoch }
+    const operation = pendingInvalidation.current ?? { operationId: randomUuid(), expectedEpoch: caps.epoch }
     pendingInvalidation.current = operation
     try {
       const result = await invalidatePublicCache(operation.expectedEpoch, confirmation, operation.operationId)

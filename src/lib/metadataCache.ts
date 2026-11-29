@@ -1,4 +1,5 @@
 import { ApiError, apiRequest, loadSession, type Session } from './auth'
+import { randomUuid } from './uuid'
 
 export type CacheKind = 'icon' | 'title'
 export type CacheTarget = { bookmarkId: string; kind: CacheKind; expectedUrl?: string }
@@ -24,7 +25,7 @@ export async function cacheCapabilities() {
   if (!value.ok || value.protocol !== 1) throw new Error('后端缓存协议尚未就绪，请先升级 Worker')
   return value
 }
-export async function refreshServerCache(targets: CacheTarget[], operationId: string = crypto.randomUUID(), exactOperation = false) {
+export async function refreshServerCache(targets: CacheTarget[], operationId: string = randomUuid(), exactOperation = false) {
   const s = session()
   const results: CacheResult[] = []
   let index = 0
@@ -47,7 +48,7 @@ export async function refreshServerCache(targets: CacheTarget[], operationId: st
   await Promise.all(Array.from({ length: Math.min(3, targets.length) }, run))
   return results
 }
-export async function invalidatePublicCache(expectedEpoch: number, confirmation: string, operationId: string = crypto.randomUUID()) {
+export async function invalidatePublicCache(expectedEpoch: number, confirmation: string, operationId: string = randomUuid()) {
   const s = session()
   const result = await apiRequest<{ ok: boolean; epoch: number; error?: string }>(s.url, '/api/admin/cache/invalidate-public',
     { token: s.token, method: 'POST', body: { operationId, expectedEpoch, confirmation } })

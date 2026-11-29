@@ -10,6 +10,7 @@ import {
 import { generateTotp } from '../lib/totp'
 import { getCalendarDayInfo, getMonthCalendarGrid } from '../lib/calendar'
 import { ConfirmModal } from './ConfirmModal'
+import { randomUuid } from '../lib/uuid'
 import type {
   Settings,
   TotpItem,
@@ -146,7 +147,7 @@ export function WidgetToolsCard({
         const date = new Date(isNaN(ts) ? Date.now() : ts)
         setDevOutput(date.toLocaleString('zh-CN'))
       } else if (devToolTab === 'uuid') {
-        setDevOutput(crypto.randomUUID())
+        setDevOutput(randomUuid())
       }
     } catch {
       setDevOutput('转换失败，请检查输入')

@@ -2,6 +2,7 @@ import type { Settings } from '../types.ts'
 import { hostnameOf, normalizeUrl } from './url.ts'
 export { hostnameOf, normalizeUrl } from './url.ts'
 import { loadServerUrl, loadSession } from './auth.ts'
+import { randomUuid } from './uuid.ts'
 
 /**
  * 根据 themeMode 解析当前实际是否处于深色外观。
@@ -36,7 +37,7 @@ export function resolveTextColor(settings: Settings): string {
 }
 
 export function createId(prefix: string): string {
-  const random = crypto.randomUUID().slice(0, 8)
+  const random = randomUuid().slice(0, 8)
   return `${prefix}-${random}`
 }
 
