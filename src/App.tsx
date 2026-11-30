@@ -569,8 +569,8 @@ export default function App() {
           }}
         />
 
-        {/* Scrollable App Shell: 独立滚动容器 + scrollbar-gutter: stable，避免滚动条触发时挤压/拉伸页面宽度，同时保持壁纸全屏铺满 */}
-        <div className="relative z-10 h-full w-full overflow-y-auto overflow-x-clip [scrollbar-gutter:stable]">
+        {/* Scrollable App Shell: 隐藏视觉滚动条（保留滚轮/触控板/键盘滚动），避免右侧出现滚动条滑块或挤压页面宽度 */}
+        <div className="app-scroll-shell relative z-10 h-full w-full overflow-y-auto overflow-x-clip">
           {/* Top Navbar */}
           <TopNavbar
             avatarUrl={settings.avatarUrl}

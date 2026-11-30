@@ -276,14 +276,16 @@ html[data-radius='md'] .nav-dialog {
   }
 }
 
-/* 横向标签条隐藏滚动条（仍可滚轮/触控板滑动）。需写在全局 * 规则之后才能覆盖。 */
-.no-scrollbar {
+/* 横向标签条与主页面隐藏滚动条（仍可滚轮/触控板/键盘滑动）。需写在全局 * 规则之后才能覆盖。 */
+.no-scrollbar,
+.app-scroll-shell {
   scrollbar-width: none !important;
   scrollbar-color: transparent transparent !important;
   -ms-overflow-style: none !important;
 }
 
-.no-scrollbar::-webkit-scrollbar {
+.no-scrollbar::-webkit-scrollbar,
+.app-scroll-shell::-webkit-scrollbar {
   display: none !important;
   width: 0 !important;
   height: 0 !important;
